@@ -20,15 +20,15 @@ DSPForge 把 **100 MHz 台式任意波形发生器**、**边沿触发数字荧�
 
 ---
 
-## 为什么做 DSPForge？
+## 定位与已知局限
 
-| 能力维度 | IDE 自带监视（CubeMonitor / Keil） | 桌面串口上位机（VOFA+） | **DSPForge** |
-| :--- | :---: | :---: | :---: |
-| **零安装浏览器直开** | ❌ 强依赖调试器与 IDE | ❌ 需下载安装 | ✅ 点开链接即用，纯本地计算 |
-| **校准级实时 FFT + 峰值标注** | 较弱 | 基础支持 | ✅ 相干增益校准 + 抛物线 Top-3 寻峰 |
-| **模拟 RLC 与 SPICE 电路仿真** | ❌ | ❌ | ✅ 实时 SVG 原理图 + `.cir` MNA 求解器 |
-| **滤波设计 → STM32 代码闭环** | ❌ | ❌ | ✅ 一键导出 `CMSIS-DSP` / C99 / Python / MATLAB |
-| **串口直连（FireWater / JustFloat）** | 仅 SWD | ✅ | ✅ Chrome / Edge WebSerial 原生支持 |
+DSPForge 是一个面向**快速原型验证、信号处理学习与轻量串口调试**的免安装浏览器工具，它**并非**用来替代专业桌面工程软件：
+
+- **适合的场景**：不想打开几个 GB 的 MATLAB / LTspice 时快速验证频谱、滤波器或线性 RLC 电路；在任意电脑上零安装查看 `.csv` / `.wav` 波形；用 Chrome / Edge 串口快速验证 FireWater / JustFloat 数据流并生成干净的 CMSIS-DSP / C99 起步代码。
+- **当前的局限（以下场景请直接使用专业工具）**：
+  - **SPICE 求解器仅支持线性元件**（`R`、`C`、`L`、`V`、`E` 理想受控源），不支持二极管、三极管、MOSFET 等非线性器件——完整电路仿真请用 **LTspice / ngspice**。
+  - **滤波器种类有限**：目前仅实现窗函数法 FIR 与巴特沃斯 SOS IIR，尚未支持切比雪夫、椭圆或 Parks-McClellan 等纹波最优设计。
+  - **串口性能与调试边界**：WebSerial 仅支持 Chromium 内核浏览器，高吞吐多通道传输不如原生 C++ 的 **VOFA+**，也不具备 **STM32CubeMonitor / Keil** 的 SWD 无侵入内存监视能力。
 
 ---
 

@@ -25,15 +25,15 @@ DSPForge unifies a **100 MHz bench arbitrary function generator**, **hardware-st
 
 ---
 
-## Why DSPForge?
+## Scope & Known Limitations
 
-| Capability | IDE Monitors (CubeMonitor / Keil) | Desktop Serial Plotters (VOFA+) | **DSPForge** |
-| :--- | :---: | :---: | :---: |
-| **Zero-Install Browser App** | ❌ Requires ST-Link & IDE | ❌ Desktop install | ✅ Open URL & run locally |
-| **Real-Time Calibrated FFT + Peaks** | Limited | Basic | ✅ Coherent-gain calibrated + Top-3 peaks |
-| **Analog RLC & SPICE MNA Simulation** | ❌ | ❌ | ✅ Live SVG schematics + `.cir` MNA solver |
-| **Interactive Filter → STM32 Codegen** | ❌ | ❌ | ✅ 1-click `CMSIS-DSP` / C99 / Python / MATLAB |
-| **Hardware WebSerial (FireWater / JustFloat)** | SWD only | ✅ | ✅ Direct USB serial in Chrome / Edge |
+DSPForge is a **lightweight, zero-install browser workbench** for rapid DSP prototyping, education, and quick embedded filter verification. It is **not** a replacement for full desktop engineering suites:
+
+- **When DSPForge is handy**: Trying out a filter or linear RLC circuit in seconds without opening MATLAB/LTspice, inspecting `.csv`/`.wav` recordings on any machine, doing quick UART FireWater/JustFloat checks in Chrome/Edge, or generating clean starter CMSIS-DSP / C99 biquad code.
+- **Current limitations** (use dedicated tools when you need these):
+  - **SPICE solver is linear-only** (`R`, `C`, `L`, `V`, `E` VCVS) — no nonlinear devices (diodes, BJTs, MOSFETs, saturation); use **LTspice / ngspice** for full analog/power simulation.
+  - **Filter family scope**: Windowed-Sinc FIR and Butterworth SOS IIR only (no Chebyshev, Elliptic, or Parks-McClellan optimal equiripple yet).
+  - **Serial throughput**: WebSerial works only in Chromium browsers and has lower sustained throughput than native C++ tools like **VOFA+** or SWD memory tools like **STM32CubeMonitor**.
 
 ---
 
