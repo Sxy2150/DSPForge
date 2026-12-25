@@ -9,6 +9,7 @@ describe('Min-Max pixel-column decimation', () => {
 
     const result = decimateMinMax(data, 0, data.length - 1, 800);
     expect(result.mode).toBe('minmax');
+    if (result.mode !== 'minmax') throw new Error('Expected minmax mode');
     expect(result.buckets).toBe(800);
 
     let maxSeen = -Infinity;
@@ -26,6 +27,7 @@ describe('Min-Max pixel-column decimation', () => {
     const data = new Float64Array([1, 2, 3, 4, 5]);
     const result = decimateMinMax(data, 0, 4, 400);
     expect(result.mode).toBe('direct');
+    if (result.mode !== 'direct') throw new Error('Expected direct mode');
     expect(result.startIndex).toBe(0);
     expect(result.endIndex).toBe(4);
   });
