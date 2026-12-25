@@ -1,0 +1,106 @@
+export type SignalSourceKind = 'generator' | 'file' | 'serial';
+
+export type WindowType = 'rectangular' | 'hann' | 'hamming' | 'blackman';
+
+export type FilterFamily = 'fir' | 'iir';
+
+export type FilterMode = 'lowpass' | 'highpass' | 'bandpass' | 'bandstop';
+
+export type FftScale = 'db' | 'linear';
+
+export type CodegenLanguage = 'c' | 'cmsis' | 'python' | 'matlab';
+
+export type SerialProtocol = 'firewater' | 'justfloat';
+
+export interface FftConfig {
+  size: number;
+  window: WindowType;
+  scale: FftScale;
+  showPeaks: boolean;
+  showFilterResponse: boolean;
+}
+
+export interface FilterConfig {
+  enabled: boolean;
+  family: FilterFamily;
+  mode: FilterMode;
+  order: number;
+  cutoffLowHz: number;
+  cutoffHighHz: number;
+  window: WindowType;
+}
+
+export interface SosSection {
+  b0: number;
+  b1: number;
+  b2: number;
+  a1: number;
+  a2: number;
+}
+
+export interface FirDesignResult {
+  family: 'fir';
+  mode: FilterMode;
+  order: number;
+  taps: Float64Array;
+  sampleRate: number;
+  cutoffLowHz: number;
+  cutoffHighHz: number;
+  window: WindowType;
+}
+
+export interface IirDesignResult {
+  family: 'iir';
+  mode: FilterMode;
+  order: number;
+  sections: SosSection[];
+  sampleRate: number;
+  cutoffLowHz: number;
+  cutoffHighHz: number;
+}
+
+export type FilterDesignResult = FirDesignResult | IirDesignResult;
+
+export interface SpectrumPeak {
+  bin: number;
+  freqHz: number;
+  magDb: number;
+  magLinear: number;
+}
+
+export interface SignalMetrics {
+  min: number;
+  max: number;
+  vpp: number;
+  rms: number;
+  dc: number;
+  dominantFreqHz: number;
+  snrDb: number | null;
+}
+
+export interface DspRequest {
+  id: number;
+  samples: Float64Array;
+  sampleRate: number;
+  fft: FftConfig;
+  filter: FilterConfig;
+}
+
+export interface DspResponse {
+  id: number;
+  sampleRate: number;
+  rawSamples: Float64Array;
+  filteredSamples: Float64Array | null;
+  freqs: Float64Array;
+  rawMagDb: Float64Array;
+  rawMagLinear: Float64Array;
+  filteredMagDb: Float64Array | null;
+  filteredMagLinear: Float64Array | null;
+  filterResponseDb: Float64Array | null;
+  rawPeaks: SpectrumPeak[];
+  filteredPeaks: SpectrumPeak[] | null;
+  rawMetrics: SignalMetrics;
+  filteredMetrics: SignalMetrics | null;
+  design: FilterDesignResult | null;
+  computeMs: number;
+}
