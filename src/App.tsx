@@ -1,0 +1,358 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type { CursorReadout } from './canvas/ScopeCanvas';
+import { CodeExportDrawer } from './components/CodeExportDrawer';
+import { FftPanel } from './components/FftPanel';
+import { FilterPanel } from './components/FilterPanel';
+import { MetricsBar } from './components/MetricsBar';
+import { Sidebar } from './components/Sidebar';
+import { SourcePanel } from './components/SourcePanel';
+import { TopBar } from './components/TopBar';
+import { Viewport, type ViewportHandle } from './components/Viewport';
+import { I18nProvider } from './i18n/I18nContext';
+import { parseCsvText, parseWavBuffer, type ParsedFileSignal } from './sources/fileParser';
+import {
+  DEFAULT_GENERATOR_CONFIG,
+  generateSignalFrame,
+  type GeneratorConfig,
+} from './sources/generator';
+import { RingBuffer } from './sources/ringBuffer';
+import { WebSerialSession } from './sources/serial';
+import type {
+  DspResponse,
+  FftConfig,
+  FilterConfig,
+  SerialProtocol,
+  SignalMetrics,
+  SignalSourceKind,
+} from './types/signal';
+import { DspWorkerClient } from './workers/dspClient';
+
+const DEFAULT_FFT: FftConfig = {
+  size: 2048,
+  window: 'hann',
+  scale: 'db',
+  showPeaks: true,
+  showFilterResponse: true,
+};
+
+const DEFAULT_FILTER: FilterConfig = {
+  enabled: true,
+  family: 'iir',
+  mode: 'lowpass',
+  order: 4,
+  cutoffLowHz: 500,
+  cutoffHighHz: 1500,
+  window: 'hamming',
+};
+
+const Workbench: React.FC = () => {
+  const [sourceKind, setSourceKind] = useState<SignalSourceKind>('generator');
+  const [running, setRunning] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [cursorsEnabled, setCursorsEnabled] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+
+  // Generator state
+  const [generatorConfig, setGeneratorConfig] = useState<GeneratorConfig>(DEFAULT_GENERATOR_CONFIG);
+
+  // File state
+  const [parsedFile, setParsedFile] = useState<ParsedFileSignal | null>(null);
+  const [fileChannel, setFileChannel] = useState(0);
+  const [fileSampleRate, setFileSampleRate] = useState(10000);
+  const [fileError, setFileError] = useState<string | null>(null);
+
+  // WebSerial state
+  const [serialConnected, setSerialConnected] = useState(false);
+  const [serialBaud, setSerialBaud] = useState(115200);
+  const [serialProtocol, setSerialProtocol] = useState<SerialProtocol>('firewater');
+  const [serialFs, setSerialFs] = useState(1000);
+  const [serialChannel, setSerialChannel] = useState(0);
+  const [serialChannelsDetected, setSerialChannelsDetected] = useState(1);
+  const [serialDropped, setSerialDropped] = useState(0);
+  const [serialBuffered, setSerialBuffered] = useState(0);
+  const [serialError, setSerialError] = useState<string | null>(null);
+
+  // DSP state
+  const [fftConfig, setFftConfig] = useState<FftConfig>(DEFAULT_FFT);
+  const [filterConfig, setFilterConfig] = useState<FilterConfig>(DEFAULT_FILTER);
+
+  // Throttled UI telemetry
+  const [rawMetrics, setRawMetrics] = useState<SignalMetrics | null>(null);
+  const [filteredMetrics, setFilteredMetrics] = useState<SignalMetrics | null>(null);
+  const [computeMs, setComputeMs] = useState(0);
+  const [timeCursor, setTimeCursor] = useState<CursorReadout | null>(null);
+  const [freqCursor, setFreqCursor] = useState<CursorReadout | null>(null);
+
+  const viewportRef = useRef<ViewportHandle>(null);
+  const workerRef = useRef<DspWorkerClient | null>(null);
+  const reqIdRef = useRef(0);
+  const lastMetricsUpdateRef = useRef(0);
+  const phaseTimeRef = useRef(0);
+  const fftConfigRef = useRef(fftConfig);
+  fftConfigRef.current = fftConfig;
+
+  // Serial refs
+  const serialSessionRef = useRef<WebSerialSession | null>(null);
+  const serialBuffersRef = useRef<RingBuffer[]>([new RingBuffer(8192)]);
+  const serialChannelRef = useRef(serialChannel);
+  serialChannelRef.current = serialChannel;
+
+  const activeSampleRate =
+    sourceKind === 'generator'
+      ? generatorConfig.sampleRate
+      : sourceKind === 'file'
+        ? fileSampleRate
+        : serialFs;
+
+  // Initialize DSP Worker
+  useEffect(() => {
+    const client = new DspWorkerClient((res: DspResponse) => {
+      viewportRef.current?.pushFrame(res, fftConfigRef.current);
+
+      const now = performance.now();
+      if (now - lastMetricsUpdateRef.current > 90) {
+        lastMetricsUpdateRef.current = now;
+        setRawMetrics(res.rawMetrics);
+        setFilteredMetrics(res.filteredMetrics);
+        setComputeMs(res.computeMs);
+      }
+    });
+    workerRef.current = client;
+    return () => {
+      client.dispose();
+      workerRef.current = null;
+    };
+  }, []);
+
+  const submitSamples = useCallback(
+    (samples: Float64Array, fs: number) => {
+      if (!workerRef.current || samples.length < 2) return;
+      workerRef.current.submit({
+        id: ++reqIdRef.current,
+        samples,
+        sampleRate: fs,
+        fft: fftConfig,
+        filter: filterConfig,
+      });
+    },
+    [fftConfig, filterConfig],
+  );
+
+  // Generator animation / parameter refresh loop
+  useEffect(() => {
+    if (sourceKind !== 'generator') return;
+
+    // Immediately render one frame even when paused so slider changes show live
+    const renderOnce = () => {
+      const frame = generateSignalFrame(generatorConfig, phaseTimeRef.current);
+      submitSamples(frame, generatorConfig.sampleRate);
+    };
+    renderOnce();
+
+    if (!running) return;
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      lastTs = now;
+      phaseTimeRef.current += dt * 0.25;
+      renderOnce();
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [sourceKind, generatorConfig, running, submitSamples]);
+
+  // File re-processing on file/channel/DSP changes
+  useEffect(() => {
+    if (sourceKind !== 'file' || !parsedFile) return;
+    const ch = parsedFile.channels[Math.min(fileChannel, parsedFile.channels.length - 1)];
+    if (ch) {
+      submitSamples(ch, fileSampleRate);
+    }
+  }, [sourceKind, parsedFile, fileChannel, fileSampleRate, submitSamples]);
+
+  // Serial display loop
+  useEffect(() => {
+    if (sourceKind !== 'serial') return;
+    const timer = window.setInterval(() => {
+      if (!running) return;
+      const buffers = serialBuffersRef.current;
+      const buf = buffers[Math.min(serialChannelRef.current, buffers.length - 1)];
+      if (!buf || buf.length < 16) return;
+      setSerialBuffered(buf.length);
+      submitSamples(buf.toFloat64Array(), serialFs);
+    }, 33);
+    return () => window.clearInterval(timer);
+  }, [sourceKind, running, serialFs, submitSamples]);
+
+  // Clean up serial port on unmount
+  useEffect(() => {
+    return () => {
+      void serialSessionRef.current?.disconnect();
+    };
+  }, []);
+
+  const handleFileSelected = async (file: File) => {
+    setFileError(null);
+    try {
+      const lower = file.name.toLowerCase();
+      let parsed: ParsedFileSignal;
+      if (lower.endsWith('.wav')) {
+        const buf = await file.arrayBuffer();
+        parsed = parseWavBuffer(buf, file.name);
+      } else {
+        const text = await file.text();
+        parsed = parseCsvText(text, file.name);
+      }
+      setParsedFile(parsed);
+      setFileChannel(0);
+      setFileSampleRate(parsed.sampleRate);
+      viewportRef.current?.resetZoom();
+    } catch (err) {
+      setFileError(err instanceof Error ? err.message : 'Failed to parse file.');
+    }
+  };
+
+  const handleSerialToggleConnect = async () => {
+    setSerialError(null);
+    if (serialConnected) {
+      await serialSessionRef.current?.disconnect();
+      setSerialConnected(false);
+      return;
+    }
+
+    const session = new WebSerialSession();
+    serialSessionRef.current = session;
+    serialBuffersRef.current = [new RingBuffer(8192)];
+    setSerialDropped(0);
+    setSerialBuffered(0);
+    setSerialChannelsDetected(1);
+    setSerialChannel(0);
+
+    try {
+      await session.connect(serialBaud, serialProtocol, {
+        onSamples: (frames, dropped) => {
+          setSerialDropped(dropped);
+          for (const row of frames) {
+            while (serialBuffersRef.current.length < row.length) {
+              serialBuffersRef.current.push(new RingBuffer(8192));
+            }
+            for (let ch = 0; ch < row.length; ch++) {
+              serialBuffersRef.current[ch].push(row[ch]);
+            }
+          }
+          if (serialBuffersRef.current.length > 1) {
+            setSerialChannelsDetected(serialBuffersRef.current.length);
+          }
+        },
+        onDisconnect: (reason) => {
+          setSerialConnected(false);
+          if (reason) setSerialError(reason);
+        },
+      });
+      setSerialConnected(true);
+    } catch (err) {
+      setSerialConnected(false);
+      if (err instanceof Error && !err.message.includes('No port selected')) {
+        setSerialError(err.message);
+      }
+    }
+  };
+
+  return (
+    <div className="h-screen w-screen flex flex-col bg-[#0B0E14] text-slate-100 overflow-hidden">
+      <TopBar
+        sourceKind={sourceKind}
+        onSourceChange={(kind) => {
+          setSourceKind(kind);
+          viewportRef.current?.resetZoom();
+        }}
+        running={running}
+        onToggleRun={() => setRunning((r) => !r)}
+        sampleRate={activeSampleRate}
+        cursorsEnabled={cursorsEnabled}
+        onToggleCursors={() => setCursorsEnabled((c) => !c)}
+        onResetZoom={() => viewportRef.current?.resetZoom()}
+        onOpenExport={() => setExportOpen(true)}
+        sidebarOpen={sidebarOpen}
+        onToggleSidebar={() => setSidebarOpen((o) => !o)}
+      />
+
+      <div className="flex-1 flex min-h-0">
+        <Sidebar
+          open={sidebarOpen}
+          sourceContent={
+            <SourcePanel
+              sourceKind={sourceKind}
+              generatorConfig={generatorConfig}
+              onGeneratorChange={setGeneratorConfig}
+              parsedFile={parsedFile}
+              selectedChannel={fileChannel}
+              fileSampleRate={fileSampleRate}
+              fileError={fileError}
+              onFileSelected={handleFileSelected}
+              onChannelChange={setFileChannel}
+              onFileSampleRateChange={setFileSampleRate}
+              serialConnected={serialConnected}
+              serialBaud={serialBaud}
+              serialProtocol={serialProtocol}
+              serialFs={serialFs}
+              serialChannel={serialChannel}
+              serialChannelsDetected={serialChannelsDetected}
+              serialDropped={serialDropped}
+              serialBuffered={serialBuffered}
+              serialError={serialError}
+              onSerialBaudChange={setSerialBaud}
+              onSerialProtocolChange={setSerialProtocol}
+              onSerialFsChange={setSerialFs}
+              onSerialChannelChange={setSerialChannel}
+              onSerialToggleConnect={handleSerialToggleConnect}
+            />
+          }
+          filterContent={
+            <FilterPanel
+              config={filterConfig}
+              sampleRate={activeSampleRate}
+              onChange={setFilterConfig}
+              onOpenExport={() => setExportOpen(true)}
+            />
+          }
+          fftContent={<FftPanel config={fftConfig} onChange={setFftConfig} />}
+        />
+
+        <main className="flex-1 flex flex-col min-w-0 min-h-0">
+          <MetricsBar
+            rawMetrics={rawMetrics}
+            filteredMetrics={filteredMetrics}
+            computeMs={computeMs}
+            timeCursor={timeCursor}
+            freqCursor={freqCursor}
+          />
+          <Viewport
+            ref={viewportRef}
+            cursorsEnabled={cursorsEnabled}
+            onTimeCursor={setTimeCursor}
+            onFreqCursor={setFreqCursor}
+          />
+        </main>
+      </div>
+
+      <CodeExportDrawer
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        filterConfig={filterConfig}
+        sampleRate={activeSampleRate}
+      />
+    </div>
+  );
+};
+
+export const App: React.FC = () => (
+  <I18nProvider>
+    <Workbench />
+  </I18nProvider>
+);
+
+export default App;
