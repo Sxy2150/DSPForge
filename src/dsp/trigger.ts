@@ -65,6 +65,7 @@ export function alignWithTrigger(
         triggered: false,
         level: config.level,
         preTriggerFrac: 0.1,
+        subSampleOffset: 0,
       },
     };
   }
@@ -100,7 +101,7 @@ export function alignWithTrigger(
     return {
       rawAligned: raw,
       filteredAligned: filtered,
-      status: { mode: config.mode, triggered: false, level, preTriggerFrac },
+      status: { mode: config.mode, triggered: false, level, preTriggerFrac, subSampleOffset: 0 },
     };
   }
 
@@ -140,34 +141,24 @@ export function alignWithTrigger(
     return {
       rawAligned: raw.subarray(sliceStart, sliceStart + displayLen),
       filteredAligned: filtered ? filtered.subarray(sliceStart, sliceStart + displayLen) : null,
-      status: { mode: config.mode, triggered: false, level, preTriggerFrac },
+      status: { mode: config.mode, triggered: false, level, preTriggerFrac, subSampleOffset: 0 },
     };
   }
 
-  const baseStart = triggerIdx - preTrigger;
-
-  const interpolateSlice = (src: Float64Array): Float64Array => {
-    const out = new Float64Array(displayLen);
-    const invFrac = 1 - frac;
-    for (let k = 0; k < displayLen; k++) {
-      const idx = baseStart + k;
-      if (idx >= 0 && idx + 1 < src.length) {
-        out[k] = src[idx] * invFrac + src[idx + 1] * frac;
-      } else if (idx >= 0 && idx < src.length) {
-        out[k] = src[idx];
-      }
-    }
-    return out;
-  };
+  // Zero-copy exact slice preserving 100% original sample amplitudes (zero HF attenuation);
+  // sub-sample fractional alignment is applied horizontally on the canvas X axis.
+  const baseStart = Math.max(0, triggerIdx - preTrigger);
+  const endPos = Math.min(n, baseStart + displayLen);
 
   return {
-    rawAligned: interpolateSlice(raw),
-    filteredAligned: filtered ? interpolateSlice(filtered) : null,
+    rawAligned: raw.subarray(baseStart, endPos),
+    filteredAligned: filtered ? filtered.subarray(baseStart, endPos) : null,
     status: {
       mode: config.mode,
       triggered: true,
       level,
       preTriggerFrac,
+      subSampleOffset: frac,
     },
   };
 }

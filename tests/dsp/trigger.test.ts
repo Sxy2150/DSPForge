@@ -30,18 +30,36 @@ describe('Oscilloscope edge trigger with sub-sample alignment', () => {
     expect(b.status.triggered).toBe(true);
     expect(a.rawAligned.length).toBe(b.rawAligned.length);
 
-    // Trigger point should sit accurately near level = 0 with positive slope on both frames
+    // Exact zero-crossing lies between trigPos and trigPos+1 with subSampleOffset in [0, 1]
     const trigPos = Math.floor(a.rawAligned.length * a.status.preTriggerFrac);
-    expect(Math.abs(a.rawAligned[trigPos])).toBeLessThan(0.02);
-    expect(Math.abs(b.rawAligned[trigPos])).toBeLessThan(0.02);
-    expect(a.rawAligned[trigPos + 1]).toBeGreaterThan(a.rawAligned[trigPos]);
+    expect(a.rawAligned[trigPos]).toBeLessThanOrEqual(0.01);
+    expect(a.rawAligned[trigPos + 1]).toBeGreaterThanOrEqual(-0.01);
+    expect(b.rawAligned[trigPos]).toBeLessThanOrEqual(0.01);
+    expect(b.rawAligned[trigPos + 1]).toBeGreaterThanOrEqual(-0.01);
 
-    // Entire waveforms should overlay closely (sub-sample lock eliminates scrolling jitter)
-    let maxDiff = 0;
-    for (let i = 0; i < a.rawAligned.length; i++) {
-      maxDiff = Math.max(maxDiff, Math.abs(a.rawAligned[i] - b.rawAligned[i]));
+    // Interpolated value at exact sub-sample trigger position is ~0 on both frames
+    const interpAt = (res: typeof a) =>
+      res.rawAligned[trigPos] * (1 - res.status.subSampleOffset) +
+      res.rawAligned[trigPos + 1] * res.status.subSampleOffset;
+    expect(Math.abs(interpAt(a))).toBeLessThan(0.02);
+    expect(Math.abs(interpAt(b))).toBeLessThan(0.02);
+  });
+
+  it('preserves 100% amplitude for high-frequency AM near Nyquist (182 kHz @ 500 kHz)', () => {
+    const fs = 500_000;
+    const n = 4096;
+    const raw = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const t = i / fs;
+      raw[i] = (1 + 0.45 * Math.sin(2 * Math.PI * 46065 * t)) * Math.sin(2 * Math.PI * 182188 * t);
     }
-    expect(maxDiff).toBeLessThan(0.03);
+    const res = alignWithTrigger(raw, null, { mode: 'rising', autoLevel: true, level: 0 }, fs, 182188);
+    let maxVal = 0;
+    for (let i = 0; i < res.rawAligned.length; i++) {
+      maxVal = Math.max(maxVal, Math.abs(res.rawAligned[i]));
+    }
+    // Must stay near 1.45 V peak (zero linear-interpolation attenuation)
+    expect(maxVal).toBeGreaterThan(1.4);
   });
 
   it('triggers on falling edge with negative slope', () => {
@@ -53,8 +71,8 @@ describe('Oscilloscope edge trigger with sub-sample alignment', () => {
     const res = alignWithTrigger(arr, null, { mode: 'falling', autoLevel: true, level: 0 });
     expect(res.status.triggered).toBe(true);
     const trigPos = Math.floor(res.rawAligned.length * res.status.preTriggerFrac);
-    expect(Math.abs(res.rawAligned[trigPos])).toBeLessThan(0.02);
-    expect(res.rawAligned[trigPos + 1]).toBeLessThan(res.rawAligned[trigPos]);
+    expect(res.rawAligned[trigPos]).toBeGreaterThanOrEqual(-0.01);
+    expect(res.rawAligned[trigPos + 1]).toBeLessThanOrEqual(0.01);
   });
 
   it('locks stably onto 120 Hz main tone even with large 1850 Hz ripple (HF-Reject)', () => {

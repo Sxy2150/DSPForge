@@ -425,6 +425,7 @@ export class ScopeCanvas {
     lineWidth: number,
     dashed = false,
     useSinXInterp = false,
+    subSampleShift = 0,
   ): void {
     const ctx = this.ctx;
     const len = series.length;
@@ -434,7 +435,7 @@ export class ScopeCanvas {
     const mapY = (val: number) =>
       plot.top + plot.height - ((val - yMin) / ySpan) * plot.height;
     const mapX = (idx: number) => {
-      const frac = idx / (len - 1);
+      const frac = (idx - subSampleShift) / (len - 1);
       return this.fracToPlotX(frac, plot.left, plot.width);
     };
 
@@ -643,6 +644,7 @@ export class ScopeCanvas {
     // Primary trace (Raw)
     const hasSecondary = Boolean(data.secondary && data.secondary.length > 1);
     const isTime = data.domain === 'time';
+    const subShift = isTime && data.triggerStatus?.triggered ? data.triggerStatus.subSampleOffset : 0;
     this.drawTrace(
       data.primary,
       startIdx,
@@ -654,6 +656,7 @@ export class ScopeCanvas {
       hasSecondary ? 1.25 : 1.75,
       false,
       isTime,
+      subShift,
     );
 
     // Secondary trace (Filtered)
@@ -669,6 +672,7 @@ export class ScopeCanvas {
         1.85,
         false,
         isTime,
+        subShift,
       );
     }
 

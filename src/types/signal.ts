@@ -42,6 +42,7 @@ export interface TriggerStatus {
   triggered: boolean;
   level: number;
   preTriggerFrac: number;
+  subSampleOffset: number;
 }
 
 export type CodegenLanguage = 'c' | 'cmsis' | 'python' | 'matlab';
