@@ -77,6 +77,7 @@ export class ScopeCanvas {
   private dragStartViewEnd = 1;
   private hoverX: number | null = null;
   private hoverY: number | null = null;
+  private heldTimeRange: [number, number] | null = null;
 
   private onCursorChange?: (readout: CursorReadout) => void;
 
@@ -110,6 +111,7 @@ export class ScopeCanvas {
   resetZoom(): void {
     this.viewStartFrac = 0;
     this.viewEndFrac = 1;
+    this.heldTimeRange = null;
     this.render();
     this.emitCursorReadout();
   }
@@ -344,12 +346,38 @@ export class ScopeCanvas {
       return [0, top];
     }
 
-    const span = max - min;
-    if (span < 1e-6) {
-      return [min - 1, max + 1];
+    // Quantize time-domain Y bounds to clean 1-2-2.5-5 oscilloscope steps with hysteresis
+    // so white noise does not make the vertical grid bounce frame-to-frame.
+    const center = 0.5 * (min + max);
+    const halfSpan = Math.max(1e-4, 0.5 * (max - min));
+    const desiredHalf = halfSpan * 1.18;
+
+    const quantizeNice = (val: number): number => {
+      const exp = Math.floor(Math.log10(val));
+      const base = Math.pow(10, exp);
+      const norm = val / base;
+      const steps = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+      const nice = steps.find((s) => s >= norm) ?? 10;
+      return nice * base;
+    };
+
+    const niceHalf = quantizeNice(desiredHalf);
+    // Snap center to 0 when DC offset is small relative to amplitude
+    const niceCenter = Math.abs(center) < niceHalf * 0.15 ? 0 : Math.round((center / niceHalf) * 4) * (niceHalf / 4);
+    const candidate: [number, number] = [niceCenter - niceHalf, niceCenter + niceHalf];
+
+    if (this.heldTimeRange) {
+      const [hMin, hMax] = this.heldTimeRange;
+      const hSpan = hMax - hMin;
+      const fitsInside = min >= hMin + hSpan * 0.03 && max <= hMax - hSpan * 0.03;
+      const notTooTiny = max - min >= hSpan * 0.32;
+      if (fitsInside && notTooTiny) {
+        return this.heldTimeRange;
+      }
     }
-    const pad = span * 0.14;
-    return [min - pad, max + pad];
+
+    this.heldTimeRange = candidate;
+    return candidate;
   }
 
   private drawTrace(

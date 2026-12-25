@@ -87,7 +87,9 @@ export function processFrame(req: DspRequest): DspResponse {
   const rawMetrics = computeMetrics(samples, rawSpec.peaks, rawSpec.magLinear);
 
   if (!filter.enabled) {
-    const aligned = trigger ? alignWithTrigger(samples, null, trigger) : null;
+    const aligned = trigger
+      ? alignWithTrigger(samples, null, trigger, sampleRate, rawMetrics.dominantFreqHz)
+      : null;
     const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     return {
       id,
@@ -116,7 +118,9 @@ export function processFrame(req: DspRequest): DspResponse {
 
   if (design.family === 'spice') {
     if (design.error) {
-      const aligned = trigger ? alignWithTrigger(samples, null, trigger) : null;
+      const aligned = trigger
+        ? alignWithTrigger(samples, null, trigger, sampleRate, rawMetrics.dominantFreqHz)
+        : null;
       const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
       return {
         id,
@@ -170,7 +174,15 @@ export function processFrame(req: DspRequest): DspResponse {
     filteredSpec.magLinear,
   );
 
-  const aligned = trigger ? alignWithTrigger(samples, filteredSamples, trigger) : null;
+  const aligned = trigger
+    ? alignWithTrigger(
+        samples,
+        filteredSamples,
+        trigger,
+        sampleRate,
+        filteredMetrics.dominantFreqHz || rawMetrics.dominantFreqHz,
+      )
+    : null;
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
   return {

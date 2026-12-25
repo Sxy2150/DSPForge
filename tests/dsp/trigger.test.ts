@@ -57,6 +57,52 @@ describe('Oscilloscope edge trigger with sub-sample alignment', () => {
     expect(res.rawAligned[trigPos + 1]).toBeLessThan(res.rawAligned[trigPos]);
   });
 
+  it('locks stably onto 120 Hz main tone even with large 1850 Hz ripple (HF-Reject)', () => {
+    const fs = 10_000;
+    const n = 4096;
+    const makeComposite = (phase120: number, phase1850: number) => {
+      const arr = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        arr[i] =
+          1.0 * Math.sin((2 * Math.PI * 120 * i) / fs + phase120) +
+          0.45 * Math.sin((2 * Math.PI * 1850 * i) / fs + phase1850);
+      }
+      return arr;
+    };
+
+    const a = alignWithTrigger(
+      makeComposite(0.3, 0.1),
+      null,
+      { mode: 'rising', autoLevel: true, level: 0 },
+      fs,
+      120,
+    );
+    const b = alignWithTrigger(
+      makeComposite(2.7, 1.9),
+      null,
+      { mode: 'rising', autoLevel: true, level: 0 },
+      fs,
+      120,
+    );
+
+    expect(a.status.triggered).toBe(true);
+    expect(b.status.triggered).toBe(true);
+    // Measure 120 Hz fundamental phase alignment between frame A and frame B via correlation
+    const len = a.rawAligned.length;
+    const sinDot = (sig: Float64Array) => {
+      let re = 0;
+      let im = 0;
+      for (let i = 0; i < len; i++) {
+        const ang = (2 * Math.PI * 120 * i) / fs;
+        re += sig[i] * Math.cos(ang);
+        im += sig[i] * Math.sin(ang);
+      }
+      return Math.atan2(im, re);
+    };
+    const phaseDiff = Math.abs(sinDot(a.rawAligned) - sinDot(b.rawAligned));
+    expect(phaseDiff).toBeLessThan(0.15);
+  });
+
   it('passes buffer through unchanged when trigger mode is off', () => {
     const arr = new Float64Array([0, 1, 2, 3, 4]);
     const res = alignWithTrigger(arr, null, { mode: 'off', autoLevel: true, level: 0 });
