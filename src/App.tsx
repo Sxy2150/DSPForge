@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CursorReadout } from './canvas/ScopeCanvas';
 import { CodeExportDrawer } from './components/CodeExportDrawer';
 import { FftPanel } from './components/FftPanel';
@@ -27,6 +27,8 @@ import type {
   SerialProtocol,
   SignalMetrics,
   SignalSourceKind,
+  TriggerConfig,
+  TriggerStatus,
 } from './types/signal';
 import { DspWorkerClient } from './workers/dspClient';
 
@@ -84,10 +86,16 @@ const Workbench: React.FC = () => {
   // DSP state
   const [fftConfig, setFftConfig] = useState<FftConfig>(DEFAULT_FFT);
   const [filterConfig, setFilterConfig] = useState<FilterConfig>(DEFAULT_FILTER);
+  const [triggerConfig, setTriggerConfig] = useState<TriggerConfig>({
+    mode: 'rising',
+    autoLevel: true,
+    level: 0,
+  });
 
   // Throttled UI telemetry
   const [rawMetrics, setRawMetrics] = useState<SignalMetrics | null>(null);
   const [filteredMetrics, setFilteredMetrics] = useState<SignalMetrics | null>(null);
+  const [triggerStatus, setTriggerStatus] = useState<TriggerStatus | null>(null);
   const [computeMs, setComputeMs] = useState(0);
   const [timeCursor, setTimeCursor] = useState<CursorReadout | null>(null);
   const [freqCursor, setFreqCursor] = useState<CursorReadout | null>(null);
@@ -123,6 +131,7 @@ const Workbench: React.FC = () => {
         lastMetricsUpdateRef.current = now;
         setRawMetrics(res.rawMetrics);
         setFilteredMetrics(res.filteredMetrics);
+        setTriggerStatus(res.triggerStatus);
         setComputeMs(res.computeMs);
       }
     });
@@ -133,6 +142,17 @@ const Workbench: React.FC = () => {
     };
   }, []);
 
+  const effectiveTrigger = useMemo<TriggerConfig>(() => {
+    if (
+      sourceKind === 'file' ||
+      (sourceKind === 'generator' &&
+        (generatorConfig.mode === 'formula' || generatorConfig.mode === 'chirp'))
+    ) {
+      return { ...triggerConfig, mode: 'off' };
+    }
+    return triggerConfig;
+  }, [sourceKind, generatorConfig.mode, triggerConfig]);
+
   const submitSamples = useCallback(
     (samples: Float64Array, fs: number) => {
       if (!workerRef.current || samples.length < 2) return;
@@ -142,9 +162,10 @@ const Workbench: React.FC = () => {
         sampleRate: fs,
         fft: fftConfig,
         filter: filterConfig,
+        trigger: effectiveTrigger,
       });
     },
-    [fftConfig, filterConfig],
+    [fftConfig, filterConfig, effectiveTrigger],
   );
 
   // Generator animation / parameter refresh loop
@@ -379,6 +400,9 @@ const Workbench: React.FC = () => {
           <Viewport
             ref={viewportRef}
             cursorsEnabled={cursorsEnabled}
+            triggerConfig={effectiveTrigger}
+            triggerStatus={triggerStatus}
+            onTriggerChange={setTriggerConfig}
             onTimeCursor={setTimeCursor}
             onFreqCursor={setFreqCursor}
           />

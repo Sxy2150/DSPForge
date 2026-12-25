@@ -29,11 +29,26 @@ export interface AnalogCircuitParams {
 
 export type FilterMode = 'lowpass' | 'highpass' | 'bandpass' | 'bandstop';
 
-export type FftScale = 'db' | 'linear';
+export type TriggerMode = 'rising' | 'falling' | 'off';
+
+export interface TriggerConfig {
+  mode: TriggerMode;
+  autoLevel: boolean;
+  level: number;
+}
+
+export interface TriggerStatus {
+  mode: TriggerMode;
+  triggered: boolean;
+  level: number;
+  preTriggerFrac: number;
+}
 
 export type CodegenLanguage = 'c' | 'cmsis' | 'python' | 'matlab';
 
 export type SerialProtocol = 'firewater' | 'justfloat';
+
+export type FftScale = 'db' | 'linear';
 
 export interface FftConfig {
   size: number;
@@ -144,6 +159,7 @@ export interface DspRequest {
   sampleRate: number;
   fft: FftConfig;
   filter: FilterConfig;
+  trigger?: TriggerConfig;
 }
 
 export interface DspResponse {
@@ -151,6 +167,7 @@ export interface DspResponse {
   sampleRate: number;
   rawSamples: Float64Array;
   filteredSamples: Float64Array | null;
+  triggerStatus: TriggerStatus | null;
   freqs: Float64Array;
   rawMagDb: Float64Array;
   rawMagLinear: Float64Array;

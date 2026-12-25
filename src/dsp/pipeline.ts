@@ -5,6 +5,7 @@ import { applyFir, designFir, firFrequencyResponseDb } from './fir';
 import { applySos, designButterworthSos, sosFrequencyResponseDb } from './iir';
 import { computeMetrics } from './metrics';
 import { applySpiceCircuit, parseSpiceNetlist, spiceFrequencyResponseDb } from './spice';
+import { alignWithTrigger } from './trigger';
 
 export function designActiveFilter(
   filter: DspRequest['filter'],
@@ -77,7 +78,7 @@ export function designActiveFilter(
 
 export function processFrame(req: DspRequest): DspResponse {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const { id, samples, sampleRate, fft, filter } = req;
+  const { id, samples, sampleRate, fft, filter, trigger } = req;
 
   const rawSpec = computeSpectrum(samples, sampleRate, {
     size: fft.size,
@@ -86,12 +87,14 @@ export function processFrame(req: DspRequest): DspResponse {
   const rawMetrics = computeMetrics(samples, rawSpec.peaks, rawSpec.magLinear);
 
   if (!filter.enabled) {
+    const aligned = trigger ? alignWithTrigger(samples, null, trigger) : null;
     const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     return {
       id,
       sampleRate,
-      rawSamples: samples,
+      rawSamples: aligned ? aligned.rawAligned : samples,
       filteredSamples: null,
+      triggerStatus: aligned ? aligned.status : null,
       freqs: rawSpec.freqs,
       rawMagDb: rawSpec.magDb,
       rawMagLinear: rawSpec.magLinear,
@@ -113,12 +116,14 @@ export function processFrame(req: DspRequest): DspResponse {
 
   if (design.family === 'spice') {
     if (design.error) {
+      const aligned = trigger ? alignWithTrigger(samples, null, trigger) : null;
       const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
       return {
         id,
         sampleRate,
-        rawSamples: samples,
+        rawSamples: aligned ? aligned.rawAligned : samples,
         filteredSamples: null,
+        triggerStatus: aligned ? aligned.status : null,
         freqs: rawSpec.freqs,
         rawMagDb: rawSpec.magDb,
         rawMagLinear: rawSpec.magLinear,
@@ -165,13 +170,15 @@ export function processFrame(req: DspRequest): DspResponse {
     filteredSpec.magLinear,
   );
 
+  const aligned = trigger ? alignWithTrigger(samples, filteredSamples, trigger) : null;
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
   return {
     id,
     sampleRate,
-    rawSamples: samples,
-    filteredSamples,
+    rawSamples: aligned ? aligned.rawAligned : samples,
+    filteredSamples: aligned ? aligned.filteredAligned : filteredSamples,
+    triggerStatus: aligned ? aligned.status : null,
     freqs: rawSpec.freqs,
     rawMagDb: rawSpec.magDb,
     rawMagLinear: rawSpec.magLinear,

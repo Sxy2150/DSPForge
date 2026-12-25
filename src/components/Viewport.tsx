@@ -1,7 +1,7 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { ScopeCanvas, type CursorReadout } from '../canvas/ScopeCanvas';
 import { useI18n } from '../i18n/I18nContext';
-import type { DspResponse, FftConfig } from '../types/signal';
+import type { DspResponse, FftConfig, TriggerConfig, TriggerMode, TriggerStatus } from '../types/signal';
 import { pickTimeAxisScale } from '../utils/format';
 
 export interface ViewportHandle {
@@ -11,12 +11,15 @@ export interface ViewportHandle {
 
 interface ViewportProps {
   cursorsEnabled: boolean;
+  triggerConfig: TriggerConfig;
+  triggerStatus: TriggerStatus | null;
+  onTriggerChange: (cfg: TriggerConfig) => void;
   onTimeCursor: (c: CursorReadout) => void;
   onFreqCursor: (c: CursorReadout) => void;
 }
 
 export const Viewport = React.forwardRef<ViewportHandle, ViewportProps>(
-  ({ cursorsEnabled, onTimeCursor, onFreqCursor }, ref) => {
+  ({ cursorsEnabled, triggerConfig, triggerStatus, onTriggerChange, onTimeCursor, onFreqCursor }, ref) => {
     const { t } = useI18n();
     const timeCanvasRef = useRef<HTMLCanvasElement>(null);
     const freqCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -82,6 +85,7 @@ export const Viewport = React.forwardRef<ViewportHandle, ViewportProps>(
           emptyText: t('waitingSignal'),
           primary: res.rawSamples,
           secondary: res.filteredSamples,
+          triggerStatus: res.triggerStatus,
           primaryLabel: t('rawSignal'),
           secondaryLabel: t('filteredSignal'),
         });
@@ -120,11 +124,85 @@ export const Viewport = React.forwardRef<ViewportHandle, ViewportProps>(
       <div ref={containerRef} className="flex-1 flex flex-col min-h-0 bg-[#0B0E14] select-none">
         {/* Time Domain Pane */}
         <div style={{ height: `${splitPct}%` }} className="relative min-h-[140px] flex flex-col">
-          <div className="px-3 py-1 bg-[#0E131D] border-b border-slate-800/80 flex items-center justify-between text-[11px]">
-            <span className="font-semibold text-slate-300 tracking-wide uppercase">
-              {t('timeDomain')}
+          <div className="px-3 py-1 bg-[#0E131D] border-b border-slate-800/80 flex items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="font-semibold text-slate-300 tracking-wide uppercase shrink-0">
+                {t('timeDomain')}
+              </span>
+
+              {/* Oscilloscope Edge Trigger Bar */}
+              <div className="flex items-center gap-1.5 text-[10px] font-mono">
+                <span
+                  className={`px-1.5 py-0.5 rounded border ${
+                    triggerConfig.mode === 'off'
+                      ? 'bg-slate-800/80 border-slate-700 text-slate-400'
+                      : triggerStatus?.triggered
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                  }`}
+                >
+                  {triggerConfig.mode === 'off'
+                    ? t('trigOff')
+                    : triggerStatus?.triggered
+                      ? t('trigLocked')
+                      : t('trigWait')}
+                </span>
+
+                <select
+                  value={triggerConfig.mode}
+                  onChange={(e) =>
+                    onTriggerChange({ ...triggerConfig, mode: e.target.value as TriggerMode })
+                  }
+                  className="bg-[#0B0E14] border border-slate-700/80 rounded px-1.5 py-0.5 text-[10px] text-amber-300"
+                >
+                  <option value="rising">{t('trigRising')}</option>
+                  <option value="falling">{t('trigFalling')}</option>
+                  <option value="off">{t('trigOff')}</option>
+                </select>
+
+                {triggerConfig.mode !== 'off' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onTriggerChange({
+                          ...triggerConfig,
+                          autoLevel: !triggerConfig.autoLevel,
+                          level: triggerStatus ? Number(triggerStatus.level.toFixed(2)) : 0,
+                        })
+                      }
+                      className={`px-1.5 py-0.5 rounded border transition-colors ${
+                        triggerConfig.autoLevel
+                          ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
+                          : 'bg-[#0B0E14] border-slate-700 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {t('trigAuto')}
+                    </button>
+
+                    {!triggerConfig.autoLevel && (
+                      <input
+                        type="number"
+                        step={0.1}
+                        value={triggerConfig.level}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (Number.isFinite(v)) {
+                            onTriggerChange({ ...triggerConfig, level: v });
+                          }
+                        }}
+                        title="Trigger Level (V)"
+                        className="w-14 bg-[#0B0E14] border border-slate-700/80 rounded px-1 py-0.5 text-[10px] text-amber-200 text-right"
+                      />
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
+            <span className="hidden md:inline text-[10px] font-mono text-slate-500 shrink-0">
+              {t('zoomHint')}
             </span>
-            <span className="text-[10px] font-mono text-slate-500">{t('zoomHint')}</span>
           </div>
           <div className="flex-1 relative min-h-0">
             <canvas ref={timeCanvasRef} className="w-full h-full block" />

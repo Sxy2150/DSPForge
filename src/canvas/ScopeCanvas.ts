@@ -1,4 +1,4 @@
-import type { SpectrumPeak } from '../types/signal';
+import type { SpectrumPeak, TriggerStatus } from '../types/signal';
 import { decimateMinMax } from './decimate';
 
 export type ScopeDomain = 'time' | 'frequency';
@@ -27,6 +27,7 @@ export interface ScopeDataPayload {
   secondary?: Float64Array | null;
   overlay?: Float64Array | null;
   peaks?: SpectrumPeak[] | null;
+  triggerStatus?: TriggerStatus | null;
   primaryLabel?: string;
   secondaryLabel?: string;
   overlayLabel?: string;
@@ -473,6 +474,51 @@ export class ScopeCanvas {
       ctx.moveTo(plot.left, zeroY);
       ctx.lineTo(plot.left + plot.width, zeroY);
       ctx.stroke();
+    }
+
+    // Oscilloscope trigger level & pre-trigger position markers
+    if (data.domain === 'time' && data.triggerStatus && data.triggerStatus.mode !== 'off') {
+      const trig = data.triggerStatus;
+      if (trig.level >= yMin && trig.level <= yMax) {
+        const ty =
+          Math.round(plot.top + plot.height - ((trig.level - yMin) / ySpan) * plot.height) + 0.5;
+        ctx.save();
+        ctx.strokeStyle = trig.triggered
+          ? 'rgba(245, 158, 11, 0.35)'
+          : 'rgba(148, 163, 184, 0.25)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 4]);
+        ctx.beginPath();
+        ctx.moveTo(plot.left, ty);
+        ctx.lineTo(plot.left + plot.width, ty);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = trig.triggered ? '#F59E0B' : '#64748B';
+        ctx.beginPath();
+        ctx.moveTo(plot.left + plot.width, ty);
+        ctx.lineTo(plot.left + plot.width + 6, ty - 4);
+        ctx.lineTo(plot.left + plot.width + 6, ty + 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      if (
+        trig.triggered &&
+        trig.preTriggerFrac >= this.viewStartFrac &&
+        trig.preTriggerFrac <= this.viewEndFrac
+      ) {
+        const tx = this.fracToPlotX(trig.preTriggerFrac, plot.left, plot.width);
+        ctx.save();
+        ctx.fillStyle = '#F59E0B';
+        ctx.beginPath();
+        ctx.moveTo(tx, plot.top + 6);
+        ctx.lineTo(tx - 4, plot.top);
+        ctx.lineTo(tx + 4, plot.top);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
     // Clip to plot area for traces
