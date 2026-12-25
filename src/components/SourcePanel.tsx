@@ -1,15 +1,24 @@
 import React, { useRef, useState } from 'react';
 import { AlertTriangle, Plug, PlugZap, Upload } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
-import { GENERATOR_PRESETS, type GeneratorConfig } from '../sources/generator';
+import {
+  GENERATOR_PRESETS,
+  SAMPLE_RATE_OPTIONS,
+  type GeneratorConfig,
+  type GeneratorPreset,
+  type ModulationMode,
+  type WaveformType,
+} from '../sources/generator';
 import type { ParsedFileSignal } from '../sources/fileParser';
 import { isWebSerialSupported } from '../sources/serial';
 import type { SerialProtocol, SignalSourceKind } from '../types/signal';
+import { formatFreq, formatSampleRate } from '../utils/format';
 
 interface SourcePanelProps {
   sourceKind: SignalSourceKind;
   generatorConfig: GeneratorConfig;
   onGeneratorChange: (cfg: GeneratorConfig) => void;
+  onApplyPreset: (preset: GeneratorPreset) => void;
   parsedFile: ParsedFileSignal | null;
   selectedChannel: number;
   fileSampleRate: number;
@@ -40,40 +49,123 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
 
   if (props.sourceKind === 'generator') {
     const cfg = props.generatorConfig;
-    const nyquist = Math.floor(cfg.sampleRate * 0.48);
+    const minFreq = Math.max(1, Math.round(cfg.sampleRate * 0.001));
+    const nyquist = Math.max(minFreq + 10, Math.floor(cfg.sampleRate * 0.48));
+    const freqStep = Math.max(1, Math.round((nyquist - minFreq) / 400));
 
     const update = (patch: Partial<GeneratorConfig>) =>
       props.onGeneratorChange({ ...cfg, ...patch });
 
-    return (
-      <div className="space-y-3">
+    const handleSampleRateChange = (nextFs: number) => {
+      const scale = nextFs / Math.max(10, cfg.sampleRate);
+      const clamp = (f: number) =>
+        Math.max(1, Math.min(Math.floor(nextFs * 0.48), Math.round(f * scale)));
+      update({
+        sampleRate: nextFs,
+        tone1FreqHz: clamp(cfg.tone1FreqHz),
+        tone2FreqHz: clamp(cfg.tone2FreqHz),
+        carrierFreqHz: clamp(cfg.carrierFreqHz),
+        modFreqHz: Math.max(1, Math.min(Math.floor(nextFs * 0.12), Math.round(cfg.modFreqHz * scale))),
+        fmDeviationHz: Math.max(
+          1,
+          Math.min(Math.floor(nextFs * 0.15), Math.round(cfg.fmDeviationHz * scale)),
+        ),
+        chirpStartHz: clamp(cfg.chirpStartHz),
+        chirpEndHz: clamp(cfg.chirpEndHz),
+      });
+    };
+
+    const modes: Array<{ id: ModulationMode; label: string }> = [
+      { id: 'tones', label: t('modeTones') },
+      { id: 'am', label: t('modeAm') },
+      { id: 'fm', label: t('modeFm') },
+      { id: 'chirp', label: t('modeChirp') },
+    ];
+
+    const waves: Array<{ id: WaveformType; label: string }> = [
+      { id: 'sine', label: t('waveSine') },
+      { id: 'square', label: t('waveSquare') },
+      { id: 'triangle', label: t('waveTriangle') },
+      { id: 'sawtooth', label: t('waveSawtooth') },
+    ];
+
+    const renderFreqControl = (
+      label: string,
+      value: number,
+      min: number,
+      max: number,
+      onVal: (v: number) => void,
+    ) => {
+      const clamped = Math.min(max, Math.max(min, Math.round(value)));
+      return (
         <div>
-          <label className="block text-[11px] text-slate-400 mb-1">{t('preset')}</label>
-          <div className="grid grid-cols-1 gap-1">
-            {GENERATOR_PRESETS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => props.onGeneratorChange({ ...p.config })}
-                className="text-left px-2.5 py-1.5 rounded bg-[#0B0E14] hover:bg-slate-800/90 border border-slate-800 hover:border-cyan-500/40 text-xs text-slate-200 transition-colors"
-              >
-                {locale === 'en' ? p.labelEn : p.labelZh}
-              </button>
-            ))}
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono mb-0.5">
+            <span className="text-slate-400 truncate">{label}</span>
+            <span className="text-cyan-300 shrink-0">{formatFreq(clamped)}</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="range"
+              min={min}
+              max={max}
+              step={Math.max(1, Math.round((max - min) / 400))}
+              value={clamped}
+              onChange={(e) => onVal(Number(e.target.value))}
+              className="flex-1 h-1.5"
+            />
+            <input
+              type="number"
+              min={min}
+              max={max}
+              value={clamped}
+              onChange={(e) => {
+                const n = Number(e.target.value);
+                if (Number.isFinite(n)) onVal(Math.min(max, Math.max(min, n)));
+              }}
+              title="Hz"
+              className="w-20 bg-[#0B0E14] border border-slate-700/80 rounded px-1.5 py-0.5 text-[10px] font-mono text-slate-200 text-right"
+            />
           </div>
         </div>
+      );
+    };
 
+    return (
+      <div className="space-y-3">
+        {/* Presets */}
+        <div>
+          <label className="block text-[11px] text-slate-400 mb-1">{t('preset')}</label>
+          <select
+            defaultValue=""
+            onChange={(e) => {
+              const found = GENERATOR_PRESETS.find((p) => p.id === e.target.value);
+              if (found) props.onApplyPreset(found);
+            }}
+            className="w-full bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1.5 text-xs text-slate-200"
+          >
+            <option value="" disabled>
+              {locale === 'en' ? 'Select HF / Audio Preset...' : '选择高频 / 基础场景预设...'}
+            </option>
+            {GENERATOR_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {locale === 'en' ? p.labelEn : p.labelZh}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Sample rate & buffer length */}
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className="block text-[11px] text-slate-400 mb-1">{t('sampleRate')}</label>
             <select
               value={cfg.sampleRate}
-              onChange={(e) => update({ sampleRate: Number(e.target.value) })}
-              className="w-full bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1 text-xs font-mono text-slate-200"
+              onChange={(e) => handleSampleRateChange(Number(e.target.value))}
+              className="w-full bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1 text-xs font-mono text-cyan-300"
             >
-              {[1000, 2000, 5000, 10000, 20000, 48000].map((fs) => (
+              {SAMPLE_RATE_OPTIONS.map((fs) => (
                 <option key={fs} value={fs}>
-                  {fs >= 1000 ? `${fs / 1000} kHz` : `${fs} Hz`}
+                  {formatSampleRate(fs)}
                 </option>
               ))}
             </select>
@@ -94,128 +186,251 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
           </div>
         </div>
 
-        <label className="flex items-center justify-between text-xs text-slate-300 cursor-pointer">
-          <span>{t('chirpMode')}</span>
-          <input
-            type="checkbox"
-            checked={cfg.chirpEnabled}
-            onChange={(e) => update({ chirpEnabled: e.target.checked })}
-            className="accent-cyan-400 rounded"
-          />
-        </label>
+        {/* Signal Mode */}
+        <div>
+          <label className="block text-[11px] text-slate-400 mb-1">{t('genMode')}</label>
+          <div className="grid grid-cols-2 gap-1">
+            {modes.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => update({ mode: m.id })}
+                className={`py-1 px-2 rounded text-[11px] border transition-colors ${
+                  cfg.mode === m.id
+                    ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-300 font-medium'
+                    : 'bg-[#0B0E14] border-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
-        {cfg.chirpEnabled ? (
-          <div className="space-y-2">
-            <div>
-              <div className="flex justify-between text-[11px] font-mono">
-                <span className="text-slate-400">{t('chirpStart')}</span>
-                <span className="text-cyan-300">{cfg.chirpStartHz} Hz</span>
+        {/* Mode-specific controls */}
+        {cfg.mode === 'tones' && (
+          <div className="space-y-2.5 pt-1 border-t border-slate-800/80">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-slate-300">{t('tone1')}</span>
+                <select
+                  value={cfg.tone1Wave}
+                  onChange={(e) => update({ tone1Wave: e.target.value as WaveformType })}
+                  className="bg-[#0B0E14] border border-slate-700/80 rounded px-1.5 py-0.5 text-[11px] text-cyan-300"
+                >
+                  {waves.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.label}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <input
-                type="range"
-                min={10}
-                max={Math.max(50, nyquist - 50)}
-                value={Math.min(cfg.chirpStartHz, nyquist)}
-                onChange={(e) => update({ chirpStartHz: Number(e.target.value) })}
-                className="w-full h-1.5"
-              />
+              {renderFreqControl(t('freqShort'), cfg.tone1FreqHz, minFreq, nyquist, (v) =>
+                update({ tone1FreqHz: v }),
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                    <span>{t('ampShort')}</span>
+                    <span className="text-slate-200">{cfg.tone1Amp.toFixed(2)} V</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={2}
+                    step={0.05}
+                    value={cfg.tone1Amp}
+                    onChange={(e) => update({ tone1Amp: Number(e.target.value) })}
+                    className="w-full h-1.5"
+                  />
+                </div>
+                <div>
+                  <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                    <span>{t('phaseDeg')}</span>
+                    <span className="text-slate-200">{cfg.tone1PhaseDeg}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={360}
+                    step={5}
+                    value={cfg.tone1PhaseDeg}
+                    onChange={(e) => update({ tone1PhaseDeg: Number(e.target.value) })}
+                    className="w-full h-1.5"
+                  />
+                </div>
+              </div>
+              {cfg.tone1Wave === 'square' && (
+                <div>
+                  <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                    <span>{t('dutyCycle')}</span>
+                    <span className="text-cyan-300">{Math.round(cfg.tone1Duty * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={0.9}
+                    step={0.05}
+                    value={cfg.tone1Duty}
+                    onChange={(e) => update({ tone1Duty: Number(e.target.value) })}
+                    className="w-full h-1.5"
+                  />
+                </div>
+              )}
             </div>
-            <div>
-              <div className="flex justify-between text-[11px] font-mono">
-                <span className="text-slate-400">{t('chirpEnd')}</span>
-                <span className="text-cyan-300">{cfg.chirpEndHz} Hz</span>
+
+            <div className="space-y-1.5 pt-2 border-t border-slate-800/60">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-slate-300">{t('tone2')}</span>
+                <select
+                  value={cfg.tone2Wave}
+                  onChange={(e) => update({ tone2Wave: e.target.value as WaveformType })}
+                  className="bg-[#0B0E14] border border-slate-700/80 rounded px-1.5 py-0.5 text-[11px] text-slate-200"
+                >
+                  {waves.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.label}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <input
-                type="range"
-                min={50}
-                max={nyquist}
-                value={Math.min(cfg.chirpEndHz, nyquist)}
-                onChange={(e) => update({ chirpEndHz: Number(e.target.value) })}
-                className="w-full h-1.5"
-              />
+              {renderFreqControl(t('freqShort'), cfg.tone2FreqHz, minFreq, nyquist, (v) =>
+                update({ tone2FreqHz: v }),
+              )}
+              <div>
+                <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                  <span>{t('ampShort')}</span>
+                  <span className="text-slate-200">{cfg.tone2Amp.toFixed(2)} V</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  value={cfg.tone2Amp}
+                  onChange={(e) => update({ tone2Amp: Number(e.target.value) })}
+                  className="w-full h-1.5"
+                />
+              </div>
             </div>
           </div>
-        ) : (
-          <div className="space-y-2.5">
-            <div>
-              <div className="flex justify-between text-[11px] font-mono">
-                <span className="text-slate-400">{t('tone1')}</span>
-                <span className="text-cyan-300">
-                  {cfg.tone1FreqHz} Hz · {cfg.tone1Amp.toFixed(2)}V
-                </span>
+        )}
+
+        {(cfg.mode === 'am' || cfg.mode === 'fm') && (
+          <div className="space-y-2.5 pt-1 border-t border-slate-800/80">
+            {renderFreqControl(t('carrierFreq'), cfg.carrierFreqHz, minFreq, nyquist, (v) =>
+              update({ carrierFreqHz: v }),
+            )}
+            {renderFreqControl(
+              t('modFreq'),
+              cfg.modFreqHz,
+              Math.max(1, Math.round(cfg.sampleRate * 0.0005)),
+              Math.max(10, Math.floor(cfg.sampleRate * 0.15)),
+              (v) => update({ modFreqHz: v }),
+            )}
+
+            {cfg.mode === 'am' ? (
+              <div>
+                <div className="flex justify-between text-[11px] font-mono">
+                  <span className="text-slate-400">{t('amDepth')}</span>
+                  <span className="text-cyan-300">{Math.round(cfg.amDepth * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={cfg.amDepth}
+                  onChange={(e) => update({ amDepth: Number(e.target.value) })}
+                  className="w-full h-1.5"
+                />
               </div>
-              <input
-                type="range"
-                min={5}
-                max={nyquist}
-                value={Math.min(cfg.tone1FreqHz, nyquist)}
-                onChange={(e) => update({ tone1FreqHz: Number(e.target.value) })}
-                className="w-full h-1.5"
-              />
-              <input
-                type="range"
-                min={0}
-                max={2}
-                step={0.05}
-                value={cfg.tone1Amp}
-                onChange={(e) => update({ tone1Amp: Number(e.target.value) })}
-                className="w-full h-1.5"
-              />
-            </div>
+            ) : (
+              renderFreqControl(
+                t('fmDeviation'),
+                cfg.fmDeviationHz,
+                Math.max(1, Math.round(cfg.sampleRate * 0.001)),
+                Math.max(10, Math.floor(cfg.sampleRate * 0.18)),
+                (v) => update({ fmDeviationHz: v }),
+              )
+            )}
 
             <div>
               <div className="flex justify-between text-[11px] font-mono">
-                <span className="text-slate-400">{t('tone2')}</span>
-                <span className="text-cyan-300">
-                  {cfg.tone2FreqHz} Hz · {cfg.tone2Amp.toFixed(2)}V
-                </span>
+                <span className="text-slate-400">{t('carrierAmp')}</span>
+                <span className="text-slate-200">{cfg.carrierAmp.toFixed(2)} V</span>
               </div>
               <input
                 type="range"
-                min={10}
-                max={nyquist}
-                value={Math.min(cfg.tone2FreqHz, nyquist)}
-                onChange={(e) => update({ tone2FreqHz: Number(e.target.value) })}
-                className="w-full h-1.5"
-              />
-              <input
-                type="range"
-                min={0}
+                min={0.1}
                 max={2}
                 step={0.05}
-                value={cfg.tone2Amp}
-                onChange={(e) => update({ tone2Amp: Number(e.target.value) })}
+                value={cfg.carrierAmp}
+                onChange={(e) => update({ carrierAmp: Number(e.target.value) })}
                 className="w-full h-1.5"
               />
             </div>
           </div>
         )}
 
-        <div>
-          <div className="flex justify-between text-[11px] font-mono">
-            <span className="text-slate-400">{t('noise')}</span>
-            <span className="text-slate-200">{cfg.noiseAmp.toFixed(2)} V</span>
+        {cfg.mode === 'chirp' && (
+          <div className="space-y-2.5 pt-1 border-t border-slate-800/80">
+            {renderFreqControl(t('chirpStart'), cfg.chirpStartHz, minFreq, nyquist - freqStep, (v) =>
+              update({ chirpStartHz: v }),
+            )}
+            {renderFreqControl(t('chirpEnd'), cfg.chirpEndHz, minFreq + freqStep, nyquist, (v) =>
+              update({ chirpEndHz: v }),
+            )}
           </div>
-          <input
-            type="range"
-            min={0}
-            max={1.5}
-            step={0.02}
-            value={cfg.noiseAmp}
-            onChange={(e) => update({ noiseAmp: Number(e.target.value) })}
-            className="w-full h-1.5"
-          />
-        </div>
+        )}
 
-        <label className="flex items-center justify-between text-xs text-slate-300 cursor-pointer">
-          <span>{t('hum50')}</span>
-          <input
-            type="checkbox"
-            checked={cfg.hum50Hz}
-            onChange={(e) => update({ hum50Hz: e.target.checked })}
-            className="accent-cyan-400 rounded"
-          />
-        </label>
+        {/* Common Bias / Noise / 50Hz */}
+        <div className="space-y-2 pt-2 border-t border-slate-800/80">
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                <span>{t('noise')}</span>
+                <span className="text-slate-200">{cfg.noiseAmp.toFixed(2)}V</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1.5}
+                step={0.02}
+                value={cfg.noiseAmp}
+                onChange={(e) => update({ noiseAmp: Number(e.target.value) })}
+                className="w-full h-1.5"
+              />
+            </div>
+            <div>
+              <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                <span>{t('dcOffset')}</span>
+                <span className="text-slate-200">{cfg.dcOffset.toFixed(2)}V</span>
+              </div>
+              <input
+                type="range"
+                min={-1.5}
+                max={1.5}
+                step={0.05}
+                value={cfg.dcOffset}
+                onChange={(e) => update({ dcOffset: Number(e.target.value) })}
+                className="w-full h-1.5"
+              />
+            </div>
+          </div>
+
+          {cfg.sampleRate <= 100_000 && (
+            <label className="flex items-center justify-between text-xs text-slate-300 cursor-pointer">
+              <span>{t('hum50')}</span>
+              <input
+                type="checkbox"
+                checked={cfg.hum50Hz}
+                onChange={(e) => update({ hum50Hz: e.target.checked })}
+                className="accent-cyan-400 rounded"
+              />
+            </label>
+          )}
+        </div>
       </div>
     );
   }
@@ -305,7 +520,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
               <input
                 type="number"
                 min={10}
-                max={1000000}
+                max={200_000_000}
                 value={props.fileSampleRate}
                 onChange={(e) => props.onFileSampleRateChange(Math.max(10, Number(e.target.value)))}
                 className="w-full bg-[#101520] border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-200"
@@ -357,8 +572,8 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
             onChange={(e) => props.onSerialProtocolChange(e.target.value as SerialProtocol)}
             className="w-full bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1 text-xs font-mono text-slate-200 disabled:opacity-50"
           >
-            <option value="firewater">FireWater (CSV)</option>
-            <option value="justfloat">JustFloat (Bin)</option>
+            <option value="firewater">{t('protoFirewater')}</option>
+            <option value="justfloat">{t('protoJustfloat')}</option>
           </select>
         </div>
       </div>
@@ -369,7 +584,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
           <input
             type="number"
             min={10}
-            max={500000}
+            max={10_000_000}
             value={props.serialFs}
             onChange={(e) => props.onSerialFsChange(Math.max(10, Number(e.target.value)))}
             className="w-full bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1 text-xs font-mono text-slate-200"
@@ -417,7 +632,9 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
       <div className="p-2 rounded bg-[#0B0E14] border border-slate-800 space-y-1 text-[11px] font-mono">
         <div className="flex justify-between">
           <span className="text-slate-500">{t('bufferFill')}</span>
-          <span className="text-slate-200">{props.serialBuffered} pts</span>
+          <span className="text-slate-200">
+            {props.serialBuffered} {t('ptsUnit')}
+          </span>
         </div>
         <div className="flex justify-between">
           <span className="text-slate-500">{t('droppedFrames')}</span>

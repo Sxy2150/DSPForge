@@ -6,6 +6,7 @@ export type ScopeDomain = 'time' | 'frequency';
 export interface CursorReadout {
   domain: ScopeDomain;
   enabled: boolean;
+  xUnit: string;
   aX: number;
   bX: number;
   deltaX: number;
@@ -20,6 +21,7 @@ export interface ScopeDataPayload {
   xMax: number;
   yUnit: string;
   xUnit: string;
+  emptyText?: string;
   fixedYRange?: [number, number];
   primary: Float64Array;
   secondary?: Float64Array | null;
@@ -35,10 +37,11 @@ const PAD = { top: 26, right: 18, bottom: 28, left: 58 };
 function formatAxisNum(val: number, unit: string): string {
   const abs = Math.abs(val);
   if (unit === 'Hz') {
-    if (abs >= 1000) return `${(val / 1000).toFixed(abs >= 10000 ? 1 : 2)}k`;
+    if (abs >= 1_000_000) return `${(val / 1_000_000).toFixed(abs >= 10_000_000 ? 1 : 2)}M`;
+    if (abs >= 1_000) return `${(val / 1_000).toFixed(abs >= 100_000 ? 0 : 1)}k`;
     return `${val.toFixed(abs >= 100 ? 0 : 1)}`;
   }
-  if (unit === 'ms') {
+  if (unit === 'ms' || unit === 'µs' || unit === 'ns' || unit === 's') {
     if (abs >= 100) return val.toFixed(0);
     if (abs >= 10) return val.toFixed(1);
     return val.toFixed(2);
@@ -165,6 +168,7 @@ export class ScopeCanvas {
     this.onCursorChange({
       domain,
       enabled: this.cursorsEnabled,
+      xUnit: this.data.xUnit,
       aX,
       bX,
       deltaX: Math.abs(bX - aX),
@@ -425,7 +429,11 @@ export class ScopeCanvas {
       ctx.fillStyle = '#64748B';
       ctx.font = '12px ui-monospace, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText('Waiting for signal...', plot.left + plot.width / 2, plot.top + plot.height / 2);
+      ctx.fillText(
+        data?.emptyText ?? 'Waiting for signal...',
+        plot.left + plot.width / 2,
+        plot.top + plot.height / 2,
+      );
       ctx.restore();
       return;
     }
@@ -515,9 +523,11 @@ export class ScopeCanvas {
         ctx.fill();
 
         const label =
-          peak.freqHz >= 1000
-            ? `${(peak.freqHz / 1000).toFixed(2)} kHz`
-            : `${peak.freqHz.toFixed(1)} Hz`;
+          peak.freqHz >= 1_000_000
+            ? `${(peak.freqHz / 1_000_000).toFixed(2)} MHz`
+            : peak.freqHz >= 1_000
+              ? `${(peak.freqHz / 1_000).toFixed(2)} kHz`
+              : `${peak.freqHz.toFixed(1)} Hz`;
 
         ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
         const tw = ctx.measureText(label).width + 10;

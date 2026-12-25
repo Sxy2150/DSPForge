@@ -56,6 +56,23 @@ describe('Generator source', () => {
       }
     }
   });
+
+  it('produces accurate MHz carrier and AM sidebands at 20 MHz sample rate', async () => {
+    const { computeSpectrum } = await import('../../src/dsp/fft');
+    const amPreset = GENERATOR_PRESETS.find((p) => p.id === 'hf-am');
+    expect(amPreset).toBeDefined();
+    const frame = generateSignalFrame({ ...amPreset!.config, noiseAmp: 0 }, 0);
+    const spec = computeSpectrum(frame, amPreset!.config.sampleRate, {
+      size: 4096,
+      window: 'hann',
+      maxPeaks: 3,
+    });
+    expect(Math.abs(spec.peaks[0].freqHz - 2_000_000)).toBeLessThan(5_000);
+    // Upper and lower AM sidebands at 2.0 MHz ± 150 kHz
+    const sidebandFreqs = spec.peaks.slice(1).map((p) => p.freqHz).sort((a, b) => a - b);
+    expect(Math.abs(sidebandFreqs[0] - 1_850_000)).toBeLessThan(8_000);
+    expect(Math.abs(sidebandFreqs[1] - 2_150_000)).toBeLessThan(8_000);
+  });
 });
 
 describe('CSV and WAV file parsers', () => {

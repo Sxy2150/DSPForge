@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import type { SignalSourceKind } from '../types/signal';
+import { formatSampleRate } from '../utils/format';
 
 interface TopBarProps {
   sourceKind: SignalSourceKind;
@@ -50,10 +51,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     { id: 'serial', label: t('sourceSerial'), icon: <Usb className="w-3.5 h-3.5" /> },
   ];
 
-  const fsLabel =
-    sampleRate >= 1000
-      ? `${(sampleRate / 1000).toFixed(sampleRate % 1000 === 0 ? 0 : 2)} kHz`
-      : `${sampleRate.toFixed(0)} Hz`;
+  const fsLabel = formatSampleRate(sampleRate);
 
   return (
     <header className="h-12 shrink-0 bg-[#101520] border-b border-slate-800/90 px-3 flex items-center justify-between gap-2 select-none">
@@ -62,7 +60,8 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onToggleSidebar}
-          title="Toggle Inspector"
+          title={t('toggleSidebarTitle')}
+          aria-label={t('toggleSidebarTitle')}
           className={`p-1.5 rounded-md border transition-colors ${
             sidebarOpen
               ? 'bg-slate-800/90 border-slate-700 text-cyan-300'

@@ -36,10 +36,10 @@ export const FftPanel: React.FC<FftPanelProps> = ({ config, onChange }) => {
             onChange={(e) => update({ window: e.target.value as WindowType })}
             className="w-full bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1 text-xs font-mono text-slate-200"
           >
-            <option value="hann">Hann</option>
-            <option value="hamming">Hamming</option>
-            <option value="blackman">Blackman</option>
-            <option value="rectangular">Rectangular</option>
+            <option value="hann">{t('winHann')}</option>
+            <option value="hamming">{t('winHamming')}</option>
+            <option value="blackman">{t('winBlackman')}</option>
+            <option value="rectangular">{t('winRect')}</option>
           </select>
         </div>
       </div>
@@ -58,7 +58,7 @@ export const FftPanel: React.FC<FftPanelProps> = ({ config, onChange }) => {
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              {sc === 'db' ? 'Log (dB)' : 'Linear (V)'}
+              {sc === 'db' ? t('scaleDb') : t('scaleLinear')}
             </button>
           ))}
         </div>

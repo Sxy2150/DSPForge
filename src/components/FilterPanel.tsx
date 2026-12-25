@@ -2,6 +2,7 @@ import React from 'react';
 import { Code2 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import type { FilterConfig, FilterFamily, FilterMode, WindowType } from '../types/signal';
+import { formatFreq } from '../utils/format';
 
 interface FilterPanelProps {
   config: FilterConfig;
@@ -19,6 +20,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   const { t } = useI18n();
   const minHz = Math.max(1, Math.round(sampleRate * 0.002));
   const maxHz = Math.max(minHz + 10, Math.floor(sampleRate * 0.49));
+  const stepHz = Math.max(1, Math.round((maxHz - minHz) / 400));
   const isBand = config.mode === 'bandpass' || config.mode === 'bandstop';
 
   const update = (patch: Partial<FilterConfig>) => {
@@ -41,7 +43,10 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   };
 
   const handleFamilyChange = (family: FilterFamily) => {
-    const order = family === 'iir' ? Math.min(8, Math.max(1, config.order > 8 ? 4 : config.order)) : Math.max(16, Math.min(128, config.order < 16 ? 48 : config.order));
+    const order =
+      family === 'iir'
+        ? Math.min(8, Math.max(1, config.order > 8 ? 4 : config.order))
+        : Math.max(16, Math.min(128, config.order < 16 ? 48 : config.order));
     update({ family, order });
   };
 
@@ -51,6 +56,9 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
     { id: 'bandpass', label: t('bandpass') },
     { id: 'bandstop', label: t('bandstop') },
   ];
+
+  const clampedLow = Math.min(maxHz, Math.max(minHz, Math.round(config.cutoffLowHz)));
+  const clampedHigh = Math.min(maxHz, Math.max(minHz, Math.round(config.cutoffHighHz)));
 
   return (
     <div className="space-y-3">
@@ -117,8 +125,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         <div className="flex justify-between text-[11px] font-mono">
           <span className="text-slate-400">{t('order')}</span>
           <span className="text-amber-300">
-            {config.order}
-            {config.family === 'fir' ? ` (${config.order + 1} taps)` : ` (${Math.ceil(config.order / 2)} SOS)`}
+            {config.order} ({config.family === 'fir' ? `${config.order + 1} ${t('tapsUnit')}` : `${Math.ceil(config.order / 2)} ${t('sosUnit')}`})
           </span>
         </div>
         <input
@@ -135,13 +142,14 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
       <div>
         <div className="flex justify-between text-[11px] font-mono">
           <span className="text-slate-400">{isBand ? t('cutoffLow') : t('cutoff')}</span>
-          <span className="text-amber-300">{Math.round(config.cutoffLowHz)} Hz</span>
+          <span className="text-amber-300">{formatFreq(clampedLow)}</span>
         </div>
         <input
           type="range"
           min={minHz}
           max={maxHz}
-          value={Math.min(maxHz, Math.max(minHz, Math.round(config.cutoffLowHz)))}
+          step={stepHz}
+          value={clampedLow}
           onChange={(e) => update({ cutoffLowHz: Number(e.target.value) })}
           className="w-full h-1.5"
         />
@@ -151,13 +159,14 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         <div>
           <div className="flex justify-between text-[11px] font-mono">
             <span className="text-slate-400">{t('cutoffHigh')}</span>
-            <span className="text-amber-300">{Math.round(config.cutoffHighHz)} Hz</span>
+            <span className="text-amber-300">{formatFreq(clampedHigh)}</span>
           </div>
           <input
             type="range"
             min={minHz}
             max={maxHz}
-            value={Math.min(maxHz, Math.max(minHz, Math.round(config.cutoffHighHz)))}
+            step={stepHz}
+            value={clampedHigh}
             onChange={(e) => update({ cutoffHighHz: Number(e.target.value) })}
             className="w-full h-1.5"
           />
@@ -172,10 +181,10 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
             onChange={(e) => update({ window: e.target.value as WindowType })}
             className="w-full bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1 text-xs font-mono text-slate-200"
           >
-            <option value="hamming">Hamming</option>
-            <option value="hann">Hann</option>
-            <option value="blackman">Blackman</option>
-            <option value="rectangular">Rectangular</option>
+            <option value="hamming">{t('winHamming')}</option>
+            <option value="hann">{t('winHann')}</option>
+            <option value="blackman">{t('winBlackman')}</option>
+            <option value="rectangular">{t('winRect')}</option>
           </select>
         </div>
       )}

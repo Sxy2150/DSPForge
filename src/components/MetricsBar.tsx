@@ -2,6 +2,7 @@ import React from 'react';
 import type { CursorReadout } from '../canvas/ScopeCanvas';
 import { useI18n } from '../i18n/I18nContext';
 import type { SignalMetrics } from '../types/signal';
+import { formatFreq, formatTimeDelta } from '../utils/format';
 
 interface MetricsBarProps {
   rawMetrics: SignalMetrics | null;
@@ -9,11 +10,6 @@ interface MetricsBarProps {
   computeMs: number;
   timeCursor: CursorReadout | null;
   freqCursor: CursorReadout | null;
-}
-
-function fmtHz(hz: number): string {
-  if (hz >= 1000) return `${(hz / 1000).toFixed(3)} kHz`;
-  return `${hz.toFixed(1)} Hz`;
 }
 
 export const MetricsBar: React.FC<MetricsBarProps> = ({
@@ -25,6 +21,8 @@ export const MetricsBar: React.FC<MetricsBarProps> = ({
 }) => {
   const { t } = useI18n();
   const active = filteredMetrics ?? rawMetrics;
+  const timeDelta =
+    timeCursor?.enabled ? formatTimeDelta(timeCursor.deltaX, timeCursor.xUnit) : null;
 
   return (
     <div className="h-9 shrink-0 bg-[#101520] border-b border-slate-800/90 px-3 flex items-center justify-between gap-4 overflow-x-auto text-[11px] font-mono select-none">
@@ -47,7 +45,7 @@ export const MetricsBar: React.FC<MetricsBarProps> = ({
             </span>
             <span className="text-slate-400">
               {t('metricPeak')}:{' '}
-              <strong className="text-emerald-300">{fmtHz(active.dominantFreqHz)}</strong>
+              <strong className="text-emerald-300">{formatFreq(active.dominantFreqHz)}</strong>
             </span>
             {active.snrDb !== null && (
               <span className="hidden lg:inline text-slate-400">
@@ -62,15 +60,15 @@ export const MetricsBar: React.FC<MetricsBarProps> = ({
       </div>
 
       <div className="flex items-center gap-4 shrink-0">
-        {timeCursor?.enabled && (
+        {timeDelta && (
           <span className="text-violet-300">
-            Δt={timeCursor.deltaX.toFixed(2)} ms
-            {timeCursor.deltaX > 1e-4 ? ` (${(1000 / timeCursor.deltaX).toFixed(1)} Hz)` : ''}
+            Δt={timeDelta.timeText}
+            {timeDelta.invFreqText ? ` (${timeDelta.invFreqText})` : ''}
           </span>
         )}
         {freqCursor?.enabled && (
           <span className="text-rose-300">
-            Δf={fmtHz(freqCursor.deltaX)}
+            Δf={formatFreq(freqCursor.deltaX)}
             {freqCursor.deltaY !== null ? ` · Δy=${freqCursor.deltaY.toFixed(1)}` : ''}
           </span>
         )}

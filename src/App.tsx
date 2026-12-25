@@ -14,6 +14,7 @@ import {
   DEFAULT_GENERATOR_CONFIG,
   generateSignalFrame,
   type GeneratorConfig,
+  type GeneratorPreset,
 } from './sources/generator';
 import { RingBuffer } from './sources/ringBuffer';
 import { WebSerialSession } from './sources/serial';
@@ -142,7 +143,6 @@ const Workbench: React.FC = () => {
   useEffect(() => {
     if (sourceKind !== 'generator') return;
 
-    // Immediately render one frame even when paused so slider changes show live
     const renderOnce = () => {
       const frame = generateSignalFrame(generatorConfig, phaseTimeRef.current);
       submitSamples(frame, generatorConfig.sampleRate);
@@ -193,6 +193,39 @@ const Workbench: React.FC = () => {
       void serialSessionRef.current?.disconnect();
     };
   }, []);
+
+  const handleGeneratorChange = (nextCfg: GeneratorConfig) => {
+    if (nextCfg.sampleRate !== generatorConfig.sampleRate) {
+      const ratio = nextCfg.sampleRate / Math.max(10, generatorConfig.sampleRate);
+      setFilterConfig((prev) => ({
+        ...prev,
+        cutoffLowHz: Math.max(
+          Math.round(nextCfg.sampleRate * 0.002),
+          Math.min(Math.floor(nextCfg.sampleRate * 0.48), Math.round(prev.cutoffLowHz * ratio)),
+        ),
+        cutoffHighHz: Math.max(
+          Math.round(nextCfg.sampleRate * 0.01),
+          Math.min(Math.floor(nextCfg.sampleRate * 0.49), Math.round(prev.cutoffHighHz * ratio)),
+        ),
+      }));
+    }
+    setGeneratorConfig(nextCfg);
+  };
+
+  const handleApplyPreset = (preset: GeneratorPreset) => {
+    setGeneratorConfig({ ...preset.config });
+    if (preset.recommendedFilter) {
+      const rec = preset.recommendedFilter;
+      setFilterConfig((prev) => ({
+        ...prev,
+        enabled: rec.enabled,
+        mode: rec.mode,
+        cutoffLowHz: rec.cutoffLowHz,
+        cutoffHighHz: rec.cutoffHighHz,
+      }));
+    }
+    viewportRef.current?.resetZoom();
+  };
 
   const handleFileSelected = async (file: File) => {
     setFileError(null);
@@ -287,7 +320,8 @@ const Workbench: React.FC = () => {
             <SourcePanel
               sourceKind={sourceKind}
               generatorConfig={generatorConfig}
-              onGeneratorChange={setGeneratorConfig}
+              onGeneratorChange={handleGeneratorChange}
+              onApplyPreset={handleApplyPreset}
               parsedFile={parsedFile}
               selectedChannel={fileChannel}
               fileSampleRate={fileSampleRate}

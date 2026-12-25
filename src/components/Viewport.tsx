@@ -2,6 +2,7 @@ import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { ScopeCanvas, type CursorReadout } from '../canvas/ScopeCanvas';
 import { useI18n } from '../i18n/I18nContext';
 import type { DspResponse, FftConfig } from '../types/signal';
+import { pickTimeAxisScale } from '../utils/format';
 
 export interface ViewportHandle {
   pushFrame: (res: DspResponse, fftConfig: FftConfig) => void;
@@ -66,17 +67,19 @@ export const Viewport = React.forwardRef<ViewportHandle, ViewportProps>(
 
     useImperativeHandle(ref, () => ({
       pushFrame(res: DspResponse, fftConfig: FftConfig) {
-        const durationMs =
+        const durationSec =
           res.rawSamples.length > 1
-            ? ((res.rawSamples.length - 1) / Math.max(1, res.sampleRate)) * 1000
-            : 1;
+            ? (res.rawSamples.length - 1) / Math.max(1, res.sampleRate)
+            : 1e-3;
+        const timeScale = pickTimeAxisScale(durationSec);
 
         timeScopeRef.current?.updateData({
           domain: 'time',
           xMin: 0,
-          xMax: durationMs,
-          xUnit: 'ms',
+          xMax: durationSec * timeScale.factor,
+          xUnit: timeScale.unit,
           yUnit: 'V',
+          emptyText: t('waitingSignal'),
           primary: res.rawSamples,
           secondary: res.filteredSamples,
           primaryLabel: t('rawSignal'),
@@ -95,6 +98,7 @@ export const Viewport = React.forwardRef<ViewportHandle, ViewportProps>(
           xMax: nyquist,
           xUnit: 'Hz',
           yUnit: isDb ? 'dB' : 'V',
+          emptyText: t('waitingSignal'),
           fixedYRange: isDb ? [-100, 12] : undefined,
           primary: isDb ? res.rawMagDb : res.rawMagLinear,
           secondary: isDb ? res.filteredMagDb : res.filteredMagLinear,
@@ -144,9 +148,7 @@ export const Viewport = React.forwardRef<ViewportHandle, ViewportProps>(
             <span className="font-semibold text-slate-300 tracking-wide uppercase">
               {t('freqDomain')}
             </span>
-            <span className="text-[10px] font-mono text-slate-500">
-              FFT · Coherent Gain Normalized
-            </span>
+            <span className="text-[10px] font-mono text-slate-500">{t('fftSubtitle')}</span>
           </div>
           <div className="flex-1 relative min-h-0">
             <canvas ref={freqCanvasRef} className="w-full h-full block" />
