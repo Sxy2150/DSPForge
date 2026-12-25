@@ -1,17 +1,17 @@
-# DSPForge `v0.2.0`
+# DSPForge `v0.2.1`
 
-**Browser-native Bench Signal Generator, Oscilloscope, Real-time FFT, Analog & SPICE Circuit Simulator, and Production Filter Code Generator.**
+**Browser-native 100 MHz Bench Signal Generator, Triggered Digital Phosphor Oscilloscope, Real-time FFT, Analog & SPICE Circuit Simulator, and Production Filter Code Generator.**
 
 [English](./README.md) · [简体中文](./README_ZH.md) · [Live Demo ↗](https://sxy2150.github.io/DSPForge/)
 
-[![Version](https://img.shields.io/badge/Version-v0.2.0-cyan.svg)](https://github.com/Sxy2150/DSPForge/releases)
+[![Version](https://img.shields.io/badge/Version-v0.2.1-cyan.svg)](https://github.com/Sxy2150/DSPForge/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-slate.svg)](./LICENSE)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-22d3ee.svg)](https://sxy2150.github.io/DSPForge/)
-[![CI](https://img.shields.io/badge/CI-Vitest%20%2B%20Pages-34d399.svg)](./.github/workflows/deploy.yml)
+[![CI](https://img.shields.io/badge/CI-47%20Tests%20%2B%20Pages-34d399.svg)](./.github/workflows/deploy.yml)
 
 ![DSPForge Interactive Demo](./docs/assets/demo.gif)
 
-DSPForge combines a **100 MHz bench arbitrary function generator**, **60 FPS oscilloscope**, **calibrated FFT spectrum analyzer**, **parametric analog & SPICE circuit simulator**, and **STM32/C/Python/MATLAB filter code generator** directly inside your browser — **zero installation, 100% local computation, zero backend cost**.
+DSPForge unifies a **100 MHz bench arbitrary function generator**, **hardware-style triggered oscilloscope**, **calibrated FFT spectrum analyzer**, **parametric analog & SPICE circuit simulator**, and **STM32 / C99 / Python / MATLAB filter code generator** inside one zero-install browser workbench — **100% local computation, zero backend cost**.
 
 ---
 
@@ -25,30 +25,30 @@ DSPForge combines a **100 MHz bench arbitrary function generator**, **60 FPS osc
 
 ---
 
-## What's New in `v0.2.0`
+## Why DSPForge?
 
-- **Browser-Native SPICE Netlist Import & MNA Solver** — Paste or import `.cir / .sp / .net` linear SPICE circuits (LTspice / Multisim / KiCad compatible: `R`, `C`, `L`, `V`, `E` op-amp with `p/n/u/m/k/meg` suffixes). Runs **pre-factored LU Trapezoidal MNA transient filtering** and **exact Complex MNA AC response** at 60 FPS, with live node probing (`V(n1)`, `V(out)`, etc.) and 3 built-in templates (3rd-order RF LC Pi, Twin-T 50 Hz Notch, Active Op-Amp Sallen-Key).
-- **Parametric Analog Circuit Modeling + Live SVG Schematics** — 6 textbook topologies (**RC LP/HP**, **Series RLC LP/BP/Notch**, **Unity-Gain Sallen-Key Active LP**) with real physical component units ($\Omega$/k$\Omega$/M$\Omega$, pF/nF/µF, nH/µH/mH), live $f_0$, $Q$, $BW$, damping status, and prewarped bilinear SOS discretization.
-- **100 MHz Bench Arbitrary Function Generator (AFG)**:
-  - **Front-panel controls**: `OUTPUT ON/OFF` switch, `High-Z / 50 Ω` load impedance, `1 kHz – 100 MHz` sample rates with auto-scaling `ns / µs / ms` & `Hz / kHz / MHz` axes.
-  - **Arbitrary Multi-Component Stack**: Add/remove up to 6 simultaneous channels (`Sine`, `Square`, `Triangle`, `Sawtooth`, `Pulse`, `Sinc`) with per-channel frequency, $V_{pp}$, phase, and duty cycle.
-  - **RF Modulation & Burst**: **AM**, **FM**, **Linear Chirp**, and **Burst Gate** modes.
-  - **Safe Custom Math Formula Mode**: Write any expression $f(t)$ (`exp(-18*t)*sin(2*pi*1200*t)`, `square(...)`, `pulse(...)`, `sinc(...)`) parsed by a zero-`eval` AST compiler.
+| Capability | IDE Monitors (CubeMonitor / Keil) | Desktop Serial Plotters (VOFA+) | **DSPForge** |
+| :--- | :---: | :---: | :---: |
+| **Zero-Install Browser App** | ❌ Requires ST-Link & IDE | ❌ Desktop install | ✅ Open URL & run locally |
+| **Real-Time Calibrated FFT + Peaks** | Limited | Basic | ✅ Coherent-gain calibrated + Top-3 peaks |
+| **Analog RLC & SPICE MNA Simulation** | ❌ | ❌ | ✅ Live SVG schematics + `.cir` MNA solver |
+| **Interactive Filter → STM32 Codegen** | ❌ | ❌ | ✅ 1-click `CMSIS-DSP` / C99 / Python / MATLAB |
+| **Hardware WebSerial (FireWater / JustFloat)** | SWD only | ✅ | ✅ Direct USB serial in Chrome / Edge |
 
 ---
 
-## Core Capabilities
+## Key Features (`v0.2.1`)
 
-- **High-Performance Scope (`ScopeCanvas`)** — Min-Max pixel-column decimation renders up to 1,000,000 samples at 60 FPS without losing single-sample glitch spikes; mouse-anchored wheel zoom, drag pan, double-click reset, and interactive **Dual Cursors (A/B)** ($\Delta t$, $1/\Delta t$, $\Delta f$).
-- **Calibrated Radix-2 FFT** — Coherent-gain normalized magnitude spectrum (Rectangular, Hann, Hamming, Blackman), dB / Linear scale toggle, sub-bin parabolic Top-3 peak detection, and ideal transfer function $|H(f)|$ overlay.
-- **Digital & Analog Filter Suite** — **IIR Butterworth SOS** (orders 1–8), **FIR Windowed-Sinc** (LP/HP/BP/BS), **Parametric Analog RC/RLC/Sallen-Key**, and **Custom SPICE Netlists**.
-- **One-Click Production Code Export**:
-  - **STM32 / ARM CMSIS-DSP** (`arm_biquad_cascade_df2T_f32` with CMSIS negated `a1, a2` & time-reversed `arm_fir_f32`)
-  - **Pure C99** (zero external dependencies, drop-in `.h` header)
-  - **Python** (`numpy` + `scipy.signal`)
-  - **MATLAB** (`sosfilt` / `filter` + `freqz`)
+- **Real-Oscilloscope Rendering & Edge Trigger**:
+  - **HF-Reject Edge Trigger** (`Rising ↗` / `Falling ↘` / `Free Roll`, `Auto 50%` or manual level) using a zero-phase comparator path + **zero-copy canvas X-axis sub-sample shift** — locks periodic waveforms dead still with **0% high-frequency amplitude attenuation** up to Nyquist.
+  - **Smart Anti-Gibbs `Sin(x)/x` & DPO Envelope Rendering**: Lanczos-3 bandlimited reconstruction for smooth analog/RF carriers, automatic vector switching (`Auto` / `Sin(x)/x` / `Linear`) to eliminate Gibbs overshoot on square/sawtooth waves, and Digital Phosphor envelope fill for dense AM/FM traces.
+  - **Full 2D Scope Navigation**: Wheel X-zoom, `Shift + Wheel` / Y-axis wheel / `Y+ Y- Auto Y` vertical scaling with 1-2-5 quantized hysteresis, 2D pan, double-click reset, and zoom-aware **Dual Cursors (A/B)** ($\Delta t$, $1/\Delta t$, $\Delta f$).
+- **Browser-Native SPICE Netlist Import & MNA Solver** — Paste, edit, or upload `.cir / .sp / .net` linear SPICE circuits (`R`, `C`, `L`, `V`, `E` op-amp with `p/n/u/m/k/meg` suffixes). Runs **pre-factored LU Trapezoidal MNA transient filtering** and **exact Complex MNA AC response** at 60 FPS with live internal node probing (`V(node)`).
+- **Parametric Analog Circuits + Live SVG Schematics** — 6 classic topologies (**RC LP/HP**, **Series RLC LP/BP/Notch**, **Unity-Gain Sallen-Key Active LP**) with real physical units ($\Omega$/k$\Omega$/M$\Omega$, pF/nF/µF, nH/µH/mH), live $f_0 / Q / BW$ damping readouts, and prewarped bilinear SOS discretization.
+- **100 MHz Bench Arbitrary Function Generator (AFG)** — `OUTPUT ON/OFF`, `High-Z / 50 Ω`, `1 kHz – 100 MHz` sample rates (`ns/µs/ms` & `Hz/kHz/MHz`), up to 6 simultaneous customizable components (`Sine`, `Square`, `Triangle`, `Sawtooth`, `Pulse`, `Sinc`), **AM / FM / Chirp / Burst**, and a zero-`eval` **Custom Math Formula `f(t)`** compiler.
+- **One-Click Production Code Export** — **STM32 ARM CMSIS-DSP** (`arm_biquad_cascade_df2T_f32` with CMSIS negated `a1, a2` & time-reversed `arm_fir_f32`), **Pure C99**, **Python (`scipy.signal`)**, **MATLAB**, and **SPICE `.cir`**.
 - **Hardware-Ready WebSerial & File Import** — Drag-and-drop `.csv` / PCM `.wav`, or connect directly to STM32 / ESP32 / Arduino in Chrome/Edge via **VOFA+ FireWater (CSV)** and **VOFA+ JustFloat (`float32` LE + `00 00 80 7F`)**.
-- **Auto-Detected Bilingual UI** — Seamless `EN / 中文` toggle with `notranslate` protection for engineering terminology.
+- **Bilingual UI** — Auto-detected `EN / 中文` interface with `notranslate` protection.
 
 ---
 
@@ -61,7 +61,7 @@ npm install
 npm run dev
 ```
 
-Run tests and production build:
+Run tests (47 numerical & parser tests) and production build:
 
 ```bash
 npm test
@@ -70,9 +70,9 @@ npm run build
 
 ---
 
-## Example: Custom SPICE Circuit Netlist
+## Example: Custom SPICE Netlist & STM32 WebSerial
 
-Paste or import any `.cir` file into **Filter Designer → SPICE**:
+Paste or upload any `.cir` netlist into **Filter Designer → SPICE**:
 
 ```spice
 * 3rd-Order Butterworth RF LC Pi Lowpass (fc = 2 MHz, Z0 = 50 Ohm)
@@ -85,16 +85,8 @@ Rl out 0 50
 .end
 ```
 
----
+Stream live ADC samples from STM32 into DSPForge over USB UART (**VOFA+ JustFloat**):
 
-## STM32 / MCU WebSerial Quick Snippet
-
-### FireWater (Text CSV)
-```c
-printf("%.4f,%.4f\n", adc_raw_voltage, filtered_voltage);
-```
-
-### VOFA+ JustFloat (High-Speed Binary)
 ```c
 float frame[2] = { adc_raw_voltage, filtered_voltage };
 const uint8_t tail[4] = { 0x00, 0x00, 0x80, 0x7F };
@@ -108,10 +100,10 @@ HAL_UART_Transmit(&huart1, (uint8_t *)tail, sizeof(tail), 10);
 
 ```text
 src/
-├── dsp/          # Pure TS kernels: FFT, FIR, Butterworth SOS, Analog RC/RLC, SPICE MNA, Codegen
+├── dsp/          # Pure TS kernels: FFT, FIR, Butterworth SOS, Analog RC/RLC, SPICE MNA, Trigger, Codegen
 ├── workers/      # Off-main-thread Web Worker (latest-frame-wins throttling)
 ├── sources/      # Bench AFG, safe math formula compiler, CSV/WAV parser, WebSerial, RingBuffer
-├── canvas/       # Imperative HiDPI Canvas2D oscilloscope + Min-Max decimation
+├── canvas/       # HiDPI ScopeCanvas (Min-Max, DPO fill, Sin(x)/x, 2D zoom/pan, dual cursors)
 ├── i18n/         # Auto-detected English & Chinese localization
 └── components/   # Dark precision-instrument UI, SVG circuit schematics & Code Export Drawer
 ```
