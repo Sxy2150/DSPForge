@@ -5,7 +5,10 @@
 [English](./README.md) · [简体中文](./README_ZH.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-cyan.svg)](./LICENSE)
-[![Build & Deploy](https://img.shields.io/badge/Deploy-GitHub%20Pages-emerald.svg)](./.github/workflows/deploy.yml)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-22d3ee.svg)](https://sxy2150.github.io/DSPForge/)
+[![Build & Deploy](https://img.shields.io/badge/CI-Vitest%20%2B%20Pages-34d399.svg)](./.github/workflows/deploy.yml)
+
+![DSPForge Interactive Demo](./docs/assets/demo.gif)
 
 DSPForge brings the essential workflow of MATLAB Signal Analyzer and embedded serial plotters straight into your browser — **zero installation, 100% local computation, zero backend cost**.
 

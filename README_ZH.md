@@ -2,7 +2,9 @@
 
 **浏览器端零安装示波器 · 实时 FFT 频谱分析 · 滤波器设计 & 嵌入式代码生成器**
 
-[English](./README.md) · [简体中文](./README_ZH.md)
+[English](./README.md) · [简体中文](./README_ZH.md) · [在线体验 Demo](https://sxy2150.github.io/DSPForge/)
+
+![DSPForge 实机演示](./docs/assets/demo.gif)
 
 DSPForge 把 MATLAB Signal Analyzer 与串口绘图工具的核心闭环直接搬进浏览器：**零安装、纯本地计算、零后端成本**。
 
