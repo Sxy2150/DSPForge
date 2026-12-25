@@ -16,6 +16,7 @@ import type { ParsedFileSignal } from '../sources/fileParser';
 import { isWebSerialSupported } from '../sources/serial';
 import type { SerialProtocol, SignalSourceKind } from '../types/signal';
 import { formatFreq, formatSampleRate } from '../utils/format';
+import { NumericInput } from './NumericInput';
 
 interface SourcePanelProps {
   sourceKind: SignalSourceKind;
@@ -61,8 +62,8 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
 
   if (props.sourceKind === 'generator') {
     const cfg = props.generatorConfig;
-    const minFreq = Math.max(1, Math.round(cfg.sampleRate * 0.001));
-    const nyquist = Math.max(minFreq + 10, Math.floor(cfg.sampleRate * 0.48));
+    const minFreq = 1;
+    const nyquist = Math.max(10, Math.floor(cfg.sampleRate * 0.48));
     const freqStep = Math.max(1, Math.round((nyquist - minFreq) / 400));
 
     const update = (patch: Partial<GeneratorConfig>) => {
@@ -184,15 +185,11 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
               onChange={(e) => onVal(Number(e.target.value))}
               className="flex-1 h-1.5"
             />
-            <input
-              type="number"
+            <NumericInput
               min={min}
               max={max}
               value={clamped}
-              onChange={(e) => {
-                const n = Number(e.target.value);
-                if (Number.isFinite(n)) onVal(Math.min(max, Math.max(min, n)));
-              }}
+              onCommit={onVal}
               title="Hz"
               className="w-20 bg-[#0B0E14] border border-slate-700/80 rounded px-1.5 py-0.5 text-[10px] font-mono text-slate-200 text-right"
             />

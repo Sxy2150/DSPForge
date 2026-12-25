@@ -22,19 +22,28 @@ export const CodeExportDrawer: React.FC<CodeExportDrawerProps> = ({
   const [language, setLanguage] = useState<CodegenLanguage>('cmsis');
   const [copied, setCopied] = useState(false);
 
+  const isSpice = filterConfig.family === 'spice';
+  const effectiveLang: CodegenLanguage =
+    isSpice && language !== 'python' ? 'c' : language;
+
   const generated = useMemo(() => {
     const design = designActiveFilter(filterConfig, sampleRate);
-    return generateFilterCode(design, language);
-  }, [filterConfig, sampleRate, language]);
+    return generateFilterCode(design, effectiveLang);
+  }, [filterConfig, sampleRate, effectiveLang]);
 
   if (!open) return null;
 
-  const tabs: Array<{ id: CodegenLanguage; label: string }> = [
-    { id: 'cmsis', label: t('tabCmsis') },
-    { id: 'c', label: t('tabPureC') },
-    { id: 'python', label: t('tabPython') },
-    { id: 'matlab', label: t('tabMatlab') },
-  ];
+  const tabs: Array<{ id: CodegenLanguage; label: string }> = isSpice
+    ? [
+        { id: 'c', label: 'SPICE Netlist (.cir)' },
+        { id: 'python', label: 'Python / PySpice (.py)' },
+      ]
+    : [
+        { id: 'cmsis', label: t('tabCmsis') },
+        { id: 'c', label: t('tabPureC') },
+        { id: 'python', label: t('tabPython') },
+        { id: 'matlab', label: t('tabMatlab') },
+      ];
 
   const handleCopy = async () => {
     try {
@@ -91,7 +100,7 @@ export const CodeExportDrawer: React.FC<CodeExportDrawerProps> = ({
                 type="button"
                 onClick={() => setLanguage(tab.id)}
                 className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
-                  language === tab.id
+                  effectiveLang === tab.id
                     ? 'bg-slate-800 text-cyan-300'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}

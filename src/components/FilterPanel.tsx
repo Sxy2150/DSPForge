@@ -13,6 +13,7 @@ import type {
 } from '../types/signal';
 import { formatFreq } from '../utils/format';
 import { CircuitSchematic } from './CircuitSchematic';
+import { NumericInput } from './NumericInput';
 
 interface FilterPanelProps {
   config: FilterConfig;
@@ -73,17 +74,10 @@ const ComponentInput: React.FC<{
       <div className="flex items-center justify-between gap-2 text-[11px]">
         <span className="text-slate-400">{label}</span>
         <div className="flex items-center gap-1">
-          <input
-            type="number"
-            step="any"
+          <NumericInput
             min={0.001}
             value={displayVal}
-            onChange={(e) => {
-              const n = Number(e.target.value);
-              if (Number.isFinite(n) && n > 0) {
-                onChange(n * unit.mult);
-              }
-            }}
+            onCommit={(n) => onChange(n * unit.mult)}
             className={`w-16 bg-[#0B0E14] border border-slate-700/80 rounded px-1.5 py-0.5 text-[11px] font-mono text-right ${accentClass}`}
           />
           <select

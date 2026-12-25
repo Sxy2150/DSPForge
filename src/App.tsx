@@ -195,7 +195,13 @@ const Workbench: React.FC = () => {
 
   // File re-processing on file/channel/DSP changes
   useEffect(() => {
-    if (sourceKind !== 'file' || !parsedFile) return;
+    if (sourceKind !== 'file') return;
+    if (!parsedFile) {
+      viewportRef.current?.clear();
+      setRawMetrics(null);
+      setFilteredMetrics(null);
+      return;
+    }
     const ch = parsedFile.channels[Math.min(fileChannel, parsedFile.channels.length - 1)];
     if (ch) {
       submitSamples(ch, fileSampleRate);
@@ -205,10 +211,17 @@ const Workbench: React.FC = () => {
   // Serial display loop
   useEffect(() => {
     if (sourceKind !== 'serial') return;
+    const buffers = serialBuffersRef.current;
+    const currentBuf = buffers[Math.min(serialChannelRef.current, buffers.length - 1)];
+    if (!currentBuf || currentBuf.length < 16) {
+      viewportRef.current?.clear();
+      setRawMetrics(null);
+      setFilteredMetrics(null);
+    }
     const timer = window.setInterval(() => {
       if (!running) return;
-      const buffers = serialBuffersRef.current;
-      const buf = buffers[Math.min(serialChannelRef.current, buffers.length - 1)];
+      const bufs = serialBuffersRef.current;
+      const buf = bufs[Math.min(serialChannelRef.current, bufs.length - 1)];
       if (!buf || buf.length < 16) return;
       setSerialBuffered(buf.length);
       submitSamples(buf.toFloat64Array(), serialFs);
@@ -246,17 +259,22 @@ const Workbench: React.FC = () => {
   };
 
   const handleApplyPreset = (preset: GeneratorPreset) => {
+    const fsChanged = preset.config.sampleRate !== generatorConfig.sampleRate;
     setGeneratorConfig({ ...preset.config });
-    if (preset.recommendedFilter) {
-      const rec = preset.recommendedFilter;
-      setFilterConfig((prev) => ({
-        ...prev,
-        enabled: rec.enabled,
-        mode: rec.mode,
-        cutoffLowHz: rec.cutoffLowHz,
-        cutoffHighHz: rec.cutoffHighHz,
-      }));
-    }
+    setFilterConfig((prev) => ({
+      ...prev,
+      ...(preset.recommendedFilter
+        ? {
+            enabled: preset.recommendedFilter.enabled,
+            mode: preset.recommendedFilter.mode,
+            cutoffLowHz: preset.recommendedFilter.cutoffLowHz,
+            cutoffHighHz: preset.recommendedFilter.cutoffHighHz,
+          }
+        : {}),
+      ...(fsChanged
+        ? { analog: suggestAnalogParams(prev.analog.topology, preset.config.sampleRate) }
+        : {}),
+    }));
     viewportRef.current?.resetZoom();
   };
 

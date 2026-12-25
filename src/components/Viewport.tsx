@@ -6,6 +6,7 @@ import { pickTimeAxisScale } from '../utils/format';
 
 export interface ViewportHandle {
   pushFrame: (res: DspResponse, fftConfig: FftConfig) => void;
+  clear: () => void;
   resetZoom: () => void;
 }
 
@@ -118,6 +119,10 @@ export const Viewport = React.forwardRef<ViewportHandle, ViewportProps>(
           secondaryLabel: t('filteredSignal'),
           overlayLabel: t('filterResp'),
         });
+      },
+      clear() {
+        timeScopeRef.current?.clear(t('waitingSignal'));
+        freqScopeRef.current?.clear(t('waitingSignal'));
       },
       resetZoom() {
         timeScopeRef.current?.resetZoom();

@@ -144,8 +144,37 @@ export class ScopeCanvas {
 
   setCursorsEnabled(enabled: boolean): void {
     this.cursorsEnabled = enabled;
+    if (enabled) {
+      // Ensure cursors land inside the currently visible zoomed viewport
+      const visSpan = this.viewEndFrac - this.viewStartFrac;
+      if (
+        this.cursorAFrac < this.viewStartFrac ||
+        this.cursorAFrac > this.viewEndFrac ||
+        this.cursorBFrac < this.viewStartFrac ||
+        this.cursorBFrac > this.viewEndFrac
+      ) {
+        this.cursorAFrac = this.viewStartFrac + visSpan * 0.25;
+        this.cursorBFrac = this.viewStartFrac + visSpan * 0.75;
+      }
+    }
     this.render();
     this.emitCursorReadout();
+  }
+
+  clear(emptyText?: string): void {
+    this.data = emptyText
+      ? {
+          domain: this.data?.domain ?? 'time',
+          xMin: 0,
+          xMax: 1,
+          xUnit: this.data?.xUnit ?? 'ms',
+          yUnit: this.data?.yUnit ?? 'V',
+          emptyText,
+          primary: new Float64Array(0),
+        }
+      : null;
+    this.heldTimeRange = null;
+    this.render();
   }
 
   setInterpMode(mode: InterpMode): void {
@@ -371,9 +400,12 @@ export class ScopeCanvas {
       this.viewStartFrac = s;
       this.viewEndFrac = end;
 
-      // Vertical pan when dragging vertically (> 6 px threshold or already in manual Y mode)
+      // Vertical pan only when dragging clearly vertically or already in manual Y mode
+      const dxPx = px - this.dragStartX;
       const dyPx = py - this.dragStartY;
-      if (this.dragStartYRange && (this.manualYRange !== null || Math.abs(dyPx) > 6)) {
+      const intentionalVertical =
+        this.manualYRange !== null || (Math.abs(dyPx) > 14 && Math.abs(dyPx) > Math.abs(dxPx) * 0.9);
+      if (this.dragStartYRange && intentionalVertical) {
         const [y0, y1] = this.dragStartYRange;
         const yShift = (dyPx / plot.height) * (y1 - y0);
         this.manualYRange = [y0 + yShift, y1 + yShift];
@@ -773,6 +805,7 @@ export class ScopeCanvas {
         const px = this.fracToPlotX(frac, plot.left, plot.width);
         const yVal = data.yUnit === 'dB' ? peak.magDb : peak.magLinear;
         const py = plot.top + plot.height - ((yVal - yMin) / ySpan) * plot.height;
+        if (py < plot.top - 4 || py > plot.top + plot.height + 4) continue;
 
         // Marker dot
         ctx.fillStyle = hasSecondary ? '#F59E0B' : '#22D3EE';
