@@ -135,6 +135,8 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onToggleCursors}
+          title={t('cursors')}
+          aria-label={t('cursors')}
           className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium border transition-colors ${
             cursorsEnabled
               ? 'bg-violet-500/20 border-violet-400/50 text-violet-200'
