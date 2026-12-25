@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+import { RingBuffer } from '../../src/sources/ringBuffer';
+import { generateSignalFrame, GENERATOR_PRESETS } from '../../src/sources/generator';
+import { parseCsvText, parseWavBuffer } from '../../src/sources/fileParser';
+import { FireWaterDecoder, JustFloatDecoder } from '../../src/sources/serial';
+
+function buildSyntheticWav16(samples: number[], sampleRate: number): ArrayBuffer {
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const dataSize = samples.length * blockAlign;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeAscii = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
+  writeAscii(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  for (let i = 0; i < samples.length; i++) {
+    const clamped = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
+  }
+  return buffer;
+}
+
+describe('RingBuffer', () => {
+  it('preserves latest capacity items in chronological order after wrap-around', () => {
+    const rb = new RingBuffer(4);
+    rb.pushBatch([10, 20, 30, 40, 50, 60]);
+    expect(rb.length).toBe(4);
+    expect(Array.from(rb.toFloat64Array())).toEqual([30, 40, 50, 60]);
+  });
+});
+
+describe('Generator source', () => {
+  it('generates deterministic finite frames for all built-in presets', () => {
+    for (const preset of GENERATOR_PRESETS) {
+      const frame = generateSignalFrame(preset.config, 0);
+      expect(frame.length).toBe(preset.config.numSamples);
+      for (let i = 0; i < frame.length; i++) {
+        expect(Number.isFinite(frame[i])).toBe(true);
+      }
+    }
+  });
+});
+
+describe('CSV and WAV file parsers', () => {
+  it('parses CSV with header and monotonic time column, inferring sample rate', () => {
+    const csv = [
+      'time_s,ch1,ch2',
+      '0.000,0.0,1.0',
+      '0.001,0.5,0.8',
+      '0.002,1.0,0.6',
+      '0.003,0.5,0.4',
+    ].join('\n');
+
+    const parsed = parseCsvText(csv);
+    expect(parsed.channels.length).toBe(2);
+    expect(parsed.channelNames).toEqual(['ch1', 'ch2']);
+    expect(parsed.inferredSampleRate).toBeCloseTo(1000, 1);
+    expect(Array.from(parsed.channels[0])).toEqual([0, 0.5, 1.0, 0.5]);
+  });
+
+  it('decodes synthetic 16-bit PCM WAV buffer accurately', () => {
+    const input = [0, 0.5, 1.0, -0.5, -1.0];
+    const wav = buildSyntheticWav16(input, 16000);
+    const parsed = parseWavBuffer(wav);
+    expect(parsed.sampleRate).toBe(16000);
+    expect(parsed.channels.length).toBe(1);
+    for (let i = 0; i < input.length; i++) {
+      expect(parsed.channels[0][i]).toBeCloseTo(input[i], 3);
+    }
+  });
+
+  it('throws clear error on invalid WAV buffer', () => {
+    const bad = new ArrayBuffer(16);
+    expect(() => parseWavBuffer(bad)).toThrow(/RIFF|WAV/i);
+  });
+});
+
+describe('WebSerial protocol decoders', () => {
+  it('decodes FireWater CSV lines and counts malformed lines without throwing', () => {
+    const dec = new FireWaterDecoder();
+    const frames = dec.feed('ch0: 1.25, 2.50\nnot_a_number\n3.75, 4.00\n5.0');
+    expect(frames).toEqual([
+      [1.25, 2.5],
+      [3.75, 4.0],
+    ]);
+    expect(dec.droppedFrames).toBe(1);
+    // Remaining incomplete tail completes on next chunk
+    const next = dec.feed('0, 6.00\n');
+    expect(next).toEqual([[5.0, 6.0]]);
+  });
+
+  it('decodes VOFA+ JustFloat binary frames split across fragmented chunks', () => {
+    const dec = new JustFloatDecoder();
+    // 2 floats (1.5, -2.25) + tail 00 00 80 7F
+    const packet = new Uint8Array(12);
+    const dv = new DataView(packet.buffer);
+    dv.setFloat32(0, 1.5, true);
+    dv.setFloat32(4, -2.25, true);
+    packet[8] = 0x00;
+    packet[9] = 0x00;
+    packet[10] = 0x80;
+    packet[11] = 0x7f;
+
+    const part1 = dec.feed(packet.subarray(0, 7));
+    expect(part1).toEqual([]);
+    const part2 = dec.feed(packet.subarray(7));
+    expect(part2.length).toBe(1);
+    expect(part2[0][0]).toBeCloseTo(1.5, 5);
+    expect(part2[0][1]).toBeCloseTo(-2.25, 5);
+  });
+});
