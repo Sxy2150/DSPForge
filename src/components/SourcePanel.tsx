@@ -1,12 +1,15 @@
-import React, { useRef, useState } from 'react';
-import { AlertTriangle, Plug, PlugZap, Upload } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Plug, PlugZap, Plus, Power, Trash2, Upload } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import {
+  FORMULA_EXAMPLES,
   GENERATOR_PRESETS,
   SAMPLE_RATE_OPTIONS,
+  validateFormula,
   type GeneratorConfig,
   type GeneratorPreset,
   type ModulationMode,
+  type SignalComponent,
   type WaveformType,
 } from '../sources/generator';
 import type { ParsedFileSignal } from '../sources/fileParser';
@@ -47,6 +50,14 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragActive, setDragActive] = useState(false);
 
+  const formulaError = useMemo(
+    () =>
+      props.generatorConfig.mode === 'formula'
+        ? validateFormula(props.generatorConfig.formulaExpr)
+        : null,
+    [props.generatorConfig.mode, props.generatorConfig.formulaExpr],
+  );
+
   if (props.sourceKind === 'generator') {
     const cfg = props.generatorConfig;
     const minFreq = Math.max(1, Math.round(cfg.sampleRate * 0.001));
@@ -62,8 +73,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
         Math.max(1, Math.min(Math.floor(nextFs * 0.48), Math.round(f * scale)));
       update({
         sampleRate: nextFs,
-        tone1FreqHz: clamp(cfg.tone1FreqHz),
-        tone2FreqHz: clamp(cfg.tone2FreqHz),
+        components: cfg.components.map((c) => ({ ...c, freqHz: clamp(c.freqHz) })),
         carrierFreqHz: clamp(cfg.carrierFreqHz),
         modFreqHz: Math.max(1, Math.min(Math.floor(nextFs * 0.12), Math.round(cfg.modFreqHz * scale))),
         fmDeviationHz: Math.max(
@@ -75,11 +85,43 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
       });
     };
 
+    const updateComponent = (id: string, patch: Partial<SignalComponent>) => {
+      update({
+        components: cfg.components.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+      });
+    };
+
+    const addComponent = () => {
+      if (cfg.components.length >= 6) return;
+      const nextIdx = cfg.components.length + 1;
+      const newFreq = Math.min(nyquist, Math.max(minFreq, Math.round(cfg.sampleRate * 0.06 * nextIdx)));
+      update({
+        components: [
+          ...cfg.components,
+          {
+            id: `c${Date.now()}`,
+            enabled: true,
+            wave: 'sine',
+            freqHz: newFreq,
+            ampPeak: 0.4,
+            phaseDeg: 0,
+            duty: 0.5,
+          },
+        ],
+      });
+    };
+
+    const removeComponent = (id: string) => {
+      if (cfg.components.length <= 1) return;
+      update({ components: cfg.components.filter((c) => c.id !== id) });
+    };
+
     const modes: Array<{ id: ModulationMode; label: string }> = [
-      { id: 'tones', label: t('modeTones') },
+      { id: 'components', label: t('modeTones') },
       { id: 'am', label: t('modeAm') },
       { id: 'fm', label: t('modeFm') },
       { id: 'chirp', label: t('modeChirp') },
+      { id: 'formula', label: t('modeFormula') },
     ];
 
     const waves: Array<{ id: WaveformType; label: string }> = [
@@ -87,6 +129,8 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
       { id: 'square', label: t('waveSquare') },
       { id: 'triangle', label: t('waveTriangle') },
       { id: 'sawtooth', label: t('waveSawtooth') },
+      { id: 'pulse', label: t('wavePulse') },
+      { id: 'sinc', label: t('waveSinc') },
     ];
 
     const renderFreqControl = (
@@ -99,7 +143,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
       const clamped = Math.min(max, Math.max(min, Math.round(value)));
       return (
         <div>
-          <div className="flex items-center justify-between gap-2 text-[11px] font-mono mb-0.5">
+          <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono mb-0.5">
             <span className="text-slate-400 truncate">{label}</span>
             <span className="text-cyan-300 shrink-0">{formatFreq(clamped)}</span>
           </div>
@@ -132,6 +176,36 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
 
     return (
       <div className="space-y-3">
+        {/* Real Bench Front-Panel Output Switch + Load Impedance */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => update({ outputEnabled: !cfg.outputEnabled })}
+            className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-[11px] font-mono font-semibold border transition-colors ${
+              cfg.outputEnabled
+                ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
+                : 'bg-slate-900 border-slate-700 text-slate-500'
+            }`}
+          >
+            <Power className="w-3.5 h-3.5" />
+            <span>{cfg.outputEnabled ? t('outputOn') : t('outputOff')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              update({ outputLoad: cfg.outputLoad === 'highz' ? '50ohm' : 'highz' })
+            }
+            className={`px-2 py-1.5 rounded-md text-[11px] font-mono border transition-colors ${
+              cfg.outputLoad === '50ohm'
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                : 'bg-[#0B0E14] border-slate-700/80 text-slate-300 hover:border-slate-500'
+            }`}
+          >
+            {cfg.outputLoad === '50ohm' ? t('load50Ohm') : t('loadHighZ')}
+          </button>
+        </div>
+
         {/* Presets */}
         <div>
           <label className="block text-[11px] text-slate-400 mb-1">{t('preset')}</label>
@@ -144,7 +218,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
             className="w-full bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1.5 text-xs text-slate-200"
           >
             <option value="" disabled>
-              {locale === 'en' ? 'Select HF / Audio Preset...' : '选择高频 / 基础场景预设...'}
+              {locale === 'en' ? 'Select Bench / RF Preset...' : '选择高频 / 实验室预设...'}
             </option>
             {GENERATOR_PRESETS.map((p) => (
               <option key={p.id} value={p.id}>
@@ -186,16 +260,16 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
           </div>
         </div>
 
-        {/* Signal Mode */}
+        {/* Signal Mode Selector */}
         <div>
           <label className="block text-[11px] text-slate-400 mb-1">{t('genMode')}</label>
-          <div className="grid grid-cols-2 gap-1">
+          <div className="grid grid-cols-3 gap-1">
             {modes.map((m) => (
               <button
                 key={m.id}
                 type="button"
                 onClick={() => update({ mode: m.id })}
-                className={`py-1 px-2 rounded text-[11px] border transition-colors ${
+                className={`py-1 px-1.5 rounded text-[11px] border transition-colors ${
                   cfg.mode === m.id
                     ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-300 font-medium'
                     : 'bg-[#0B0E14] border-slate-800 text-slate-400 hover:text-slate-200'
@@ -207,115 +281,132 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
           </div>
         </div>
 
-        {/* Mode-specific controls */}
-        {cfg.mode === 'tones' && (
-          <div className="space-y-2.5 pt-1 border-t border-slate-800/80">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-slate-300">{t('tone1')}</span>
-                <select
-                  value={cfg.tone1Wave}
-                  onChange={(e) => update({ tone1Wave: e.target.value as WaveformType })}
-                  className="bg-[#0B0E14] border border-slate-700/80 rounded px-1.5 py-0.5 text-[11px] text-cyan-300"
-                >
-                  {waves.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {renderFreqControl(t('freqShort'), cfg.tone1FreqHz, minFreq, nyquist, (v) =>
-                update({ tone1FreqHz: v }),
-              )}
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <div className="flex justify-between text-[10px] font-mono text-slate-400">
-                    <span>{t('ampShort')}</span>
-                    <span className="text-slate-200">{cfg.tone1Amp.toFixed(2)} V</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={2}
-                    step={0.05}
-                    value={cfg.tone1Amp}
-                    onChange={(e) => update({ tone1Amp: Number(e.target.value) })}
-                    className="w-full h-1.5"
-                  />
-                </div>
-                <div>
-                  <div className="flex justify-between text-[10px] font-mono text-slate-400">
-                    <span>{t('phaseDeg')}</span>
-                    <span className="text-slate-200">{cfg.tone1PhaseDeg}°</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={360}
-                    step={5}
-                    value={cfg.tone1PhaseDeg}
-                    onChange={(e) => update({ tone1PhaseDeg: Number(e.target.value) })}
-                    className="w-full h-1.5"
-                  />
-                </div>
-              </div>
-              {cfg.tone1Wave === 'square' && (
-                <div>
-                  <div className="flex justify-between text-[10px] font-mono text-slate-400">
-                    <span>{t('dutyCycle')}</span>
-                    <span className="text-cyan-300">{Math.round(cfg.tone1Duty * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={0.9}
-                    step={0.05}
-                    value={cfg.tone1Duty}
-                    onChange={(e) => update({ tone1Duty: Number(e.target.value) })}
-                    className="w-full h-1.5"
-                  />
-                </div>
-              )}
-            </div>
+        {/* Mode: Multi-Component Stack */}
+        {cfg.mode === 'components' && (
+          <div className="space-y-2 pt-1 border-t border-slate-800/80">
+            {cfg.components.map((comp, idx) => (
+              <div
+                key={comp.id}
+                className={`p-2 rounded-md border space-y-1.5 ${
+                  comp.enabled
+                    ? 'bg-[#0B0E14] border-slate-800'
+                    : 'bg-[#0B0E14]/50 border-slate-800/50 opacity-60'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <label className="flex items-center gap-1.5 text-[11px] font-mono text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={comp.enabled}
+                      onChange={(e) => updateComponent(comp.id, { enabled: e.target.checked })}
+                      className="accent-cyan-400 rounded"
+                    />
+                    <span>CH{idx + 1}</span>
+                  </label>
 
-            <div className="space-y-1.5 pt-2 border-t border-slate-800/60">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-slate-300">{t('tone2')}</span>
-                <select
-                  value={cfg.tone2Wave}
-                  onChange={(e) => update({ tone2Wave: e.target.value as WaveformType })}
-                  className="bg-[#0B0E14] border border-slate-700/80 rounded px-1.5 py-0.5 text-[11px] text-slate-200"
-                >
-                  {waves.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {renderFreqControl(t('freqShort'), cfg.tone2FreqHz, minFreq, nyquist, (v) =>
-                update({ tone2FreqHz: v }),
-              )}
-              <div>
-                <div className="flex justify-between text-[10px] font-mono text-slate-400">
-                  <span>{t('ampShort')}</span>
-                  <span className="text-slate-200">{cfg.tone2Amp.toFixed(2)} V</span>
+                  <div className="flex items-center gap-1">
+                    <select
+                      value={comp.wave}
+                      onChange={(e) =>
+                        updateComponent(comp.id, { wave: e.target.value as WaveformType })
+                      }
+                      className="bg-[#131A27] border border-slate-700/80 rounded px-1.5 py-0.5 text-[10.5px] text-cyan-300"
+                    >
+                      {waves.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    {cfg.components.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeComponent(comp.id)}
+                        className="p-0.5 text-slate-500 hover:text-rose-400"
+                        title="Remove"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={2}
-                  step={0.05}
-                  value={cfg.tone2Amp}
-                  onChange={(e) => update({ tone2Amp: Number(e.target.value) })}
-                  className="w-full h-1.5"
-                />
+
+                {renderFreqControl(t('freqShort'), comp.freqHz, minFreq, nyquist, (v) =>
+                  updateComponent(comp.id, { freqHz: v }),
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                      <span>{t('ampShort')}</span>
+                      <span className="text-slate-200">{(comp.ampPeak * 2).toFixed(2)} Vpp</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={2.5}
+                      step={0.05}
+                      value={comp.ampPeak}
+                      onChange={(e) =>
+                        updateComponent(comp.id, { ampPeak: Number(e.target.value) })
+                      }
+                      className="w-full h-1.5"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                      <span>{t('phaseDeg')}</span>
+                      <span className="text-slate-200">{comp.phaseDeg}°</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={360}
+                      step={5}
+                      value={comp.phaseDeg}
+                      onChange={(e) =>
+                        updateComponent(comp.id, { phaseDeg: Number(e.target.value) })
+                      }
+                      className="w-full h-1.5"
+                    />
+                  </div>
+                </div>
+
+                {(comp.wave === 'square' || comp.wave === 'pulse') && (
+                  <div>
+                    <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                      <span>{t('dutyCycle')}</span>
+                      <span className="text-cyan-300">{Math.round(comp.duty * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={0.95}
+                      step={0.05}
+                      value={comp.duty}
+                      onChange={(e) => updateComponent(comp.id, { duty: Number(e.target.value) })}
+                      className="w-full h-1.5"
+                    />
+                  </div>
+                )}
               </div>
-            </div>
+            ))}
+
+            {cfg.components.length < 6 && (
+              <button
+                type="button"
+                onClick={addComponent}
+                className="w-full flex items-center justify-center gap-1 py-1 rounded border border-dashed border-slate-700 hover:border-cyan-500/60 text-[11px] text-cyan-300 hover:bg-cyan-500/5 transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{t('addComponent')}</span>
+              </button>
+            )}
           </div>
         )}
 
+        {/* Mode: AM / FM */}
         {(cfg.mode === 'am' || cfg.mode === 'fm') && (
           <div className="space-y-2.5 pt-1 border-t border-slate-800/80">
             {renderFreqControl(t('carrierFreq'), cfg.carrierFreqHz, minFreq, nyquist, (v) =>
@@ -373,6 +464,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
           </div>
         )}
 
+        {/* Mode: Chirp */}
         {cfg.mode === 'chirp' && (
           <div className="space-y-2.5 pt-1 border-t border-slate-800/80">
             {renderFreqControl(t('chirpStart'), cfg.chirpStartHz, minFreq, nyquist - freqStep, (v) =>
@@ -384,7 +476,50 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
           </div>
         )}
 
-        {/* Common Bias / Noise / 50Hz */}
+        {/* Mode: Custom Math Formula */}
+        {cfg.mode === 'formula' && (
+          <div className="space-y-2 pt-1 border-t border-slate-800/80">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] text-slate-300 font-medium">{t('formulaLabel')}</label>
+              <select
+                defaultValue=""
+                onChange={(e) => {
+                  if (e.target.value) update({ formulaExpr: e.target.value });
+                }}
+                className="bg-[#0B0E14] border border-slate-700/80 rounded px-1.5 py-0.5 text-[10px] text-cyan-300"
+              >
+                <option value="" disabled>
+                  {t('formulaExamples')}
+                </option>
+                {FORMULA_EXAMPLES.map((ex) => (
+                  <option key={ex.expr} value={ex.expr}>
+                    {locale === 'en' ? ex.labelEn : ex.labelZh}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <textarea
+              rows={3}
+              spellCheck={false}
+              value={cfg.formulaExpr}
+              onChange={(e) => update({ formulaExpr: e.target.value })}
+              className={`w-full bg-[#0B0E14] border rounded p-2 text-[11px] font-mono text-cyan-200 leading-relaxed focus:outline-none ${
+                formulaError ? 'border-rose-500/70' : 'border-slate-700/80 focus:border-cyan-400'
+              }`}
+            />
+
+            {formulaError ? (
+              <p className="text-[10.5px] text-rose-300 font-mono">{formulaError}</p>
+            ) : (
+              <p className="text-[10px] text-slate-500 font-mono leading-relaxed">
+                {t('formulaHint')}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Common Bias / Noise / Burst / 50Hz */}
         <div className="space-y-2 pt-2 border-t border-slate-800/80">
           <div className="grid grid-cols-2 gap-2">
             <div>
@@ -418,6 +553,34 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
               />
             </div>
           </div>
+
+          <label className="flex items-center justify-between text-xs text-slate-300 cursor-pointer">
+            <span>{t('burstMode')}</span>
+            <input
+              type="checkbox"
+              checked={cfg.burstEnabled}
+              onChange={(e) => update({ burstEnabled: e.target.checked })}
+              className="accent-cyan-400 rounded"
+            />
+          </label>
+
+          {cfg.burstEnabled && (
+            <div>
+              <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                <span>{t('burstDuty')}</span>
+                <span className="text-cyan-300">{Math.round(cfg.burstDuty * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0.1}
+                max={0.9}
+                step={0.05}
+                value={cfg.burstDuty}
+                onChange={(e) => update({ burstDuty: Number(e.target.value) })}
+                className="w-full h-1.5"
+              />
+            </div>
+          )}
 
           {cfg.sampleRate <= 100_000 && (
             <label className="flex items-center justify-between text-xs text-slate-300 cursor-pointer">

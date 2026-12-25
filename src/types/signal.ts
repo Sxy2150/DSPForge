@@ -2,7 +2,13 @@ export type SignalSourceKind = 'generator' | 'file' | 'serial';
 
 export type WindowType = 'rectangular' | 'hann' | 'hamming' | 'blackman';
 
-export type FilterFamily = 'fir' | 'iir' | 'analog';
+export type FilterFamily = 'fir' | 'iir' | 'analog' | 'spice';
+
+export interface SpiceCircuitConfig {
+  netlist: string;
+  inputNode: string;
+  outputNode: string;
+}
 
 export type AnalogTopology =
   | 'rc-lp'
@@ -46,6 +52,7 @@ export interface FilterConfig {
   cutoffHighHz: number;
   window: WindowType;
   analog: AnalogCircuitParams;
+  spice: SpiceCircuitConfig;
 }
 
 export interface SosSection {
@@ -92,7 +99,27 @@ export interface AnalogDesignResult {
   params: AnalogCircuitParams;
 }
 
-export type FilterDesignResult = FirDesignResult | IirDesignResult | AnalogDesignResult;
+export interface SpiceDesignResult {
+  family: 'spice';
+  mode: FilterMode;
+  order: number;
+  sampleRate: number;
+  cutoffLowHz: number;
+  cutoffHighHz: number;
+  title: string;
+  netlist: string;
+  inputNode: string;
+  outputNode: string;
+  nodeCount: number;
+  elementCount: number;
+  error: string | null;
+}
+
+export type FilterDesignResult =
+  | FirDesignResult
+  | IirDesignResult
+  | AnalogDesignResult
+  | SpiceDesignResult;
 
 export interface SpectrumPeak {
   bin: number;

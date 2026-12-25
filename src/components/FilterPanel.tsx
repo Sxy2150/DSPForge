@@ -1,6 +1,7 @@
-import React, { useMemo } from 'react';
-import { Code2, Sparkles } from 'lucide-react';
+import React, { useMemo, useRef } from 'react';
+import { Code2, FileUp, Sparkles } from 'lucide-react';
 import { buildAnalogTransfer, suggestAnalogParams } from '../dsp/analog';
+import { parseSpiceNetlist, SPICE_TEMPLATES } from '../dsp/spice';
 import { useI18n } from '../i18n/I18nContext';
 import type {
   AnalogCircuitParams,
@@ -63,7 +64,6 @@ const ComponentInput: React.FC<{
   const unit = units[unitIdx];
   const displayVal = Number((value / unit.mult).toPrecision(4));
 
-  // Log slider covering 0.1x to 1000x of current unit scale
   const minLog = Math.log10(units[0].mult);
   const maxLog = Math.log10(units[units.length - 1].mult * 100);
   const currLog = Math.max(minLog, Math.min(maxLog, Math.log10(Math.max(1e-15, value))));
@@ -121,7 +121,9 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   onChange,
   onOpenExport,
 }) => {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const spiceFileRef = useRef<HTMLInputElement>(null);
+
   const minHz = Math.max(1, Math.round(sampleRate * 0.002));
   const maxHz = Math.max(minHz + 10, Math.floor(sampleRate * 0.49));
   const stepHz = Math.max(1, Math.round((maxHz - minHz) / 400));
@@ -131,6 +133,18 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
     () => buildAnalogTransfer(config.analog),
     [config.analog],
   );
+
+  const spiceParse = useMemo(() => {
+    try {
+      const parsed = parseSpiceNetlist(config.spice.netlist);
+      return { parsed, error: null as string | null };
+    } catch (err) {
+      return {
+        parsed: null,
+        error: err instanceof Error ? err.message : 'Invalid SPICE netlist',
+      };
+    }
+  }, [config.spice.netlist]);
 
   const update = (patch: Partial<FilterConfig>) => {
     const next = { ...config, ...patch };
@@ -155,6 +169,30 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
     update({ analog: { ...config.analog, ...patch } });
   };
 
+  const updateSpiceNetlist = (netlist: string) => {
+    try {
+      const parsed = parseSpiceNetlist(netlist);
+      update({
+        spice: {
+          netlist,
+          inputNode: parsed.nodes.includes(config.spice.inputNode)
+            ? config.spice.inputNode
+            : parsed.defaultInputNode,
+          outputNode: parsed.nodes.includes(config.spice.outputNode)
+            ? config.spice.outputNode
+            : parsed.defaultOutputNode,
+        },
+      });
+    } catch {
+      update({ spice: { ...config.spice, netlist } });
+    }
+  };
+
+  const handleSpiceFile = async (file: File) => {
+    const text = await file.text();
+    updateSpiceNetlist(text);
+  };
+
   const handleFamilyChange = (family: FilterFamily) => {
     if (family === 'analog') {
       const outOfBand =
@@ -164,6 +202,10 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         enabled: true,
         ...(outOfBand ? { analog: suggestAnalogParams(config.analog.topology, sampleRate) } : {}),
       });
+      return;
+    }
+    if (family === 'spice') {
+      update({ family, enabled: true });
       return;
     }
     const order =
@@ -227,16 +269,16 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         </button>
       </label>
 
-      {/* Architecture Selector: IIR / FIR / Analog Circuit */}
+      {/* Architecture Selector: IIR / FIR / Analog / SPICE */}
       <div>
         <label className="block text-[11px] text-slate-400 mb-1">{t('filterFamily')}</label>
-        <div className="grid grid-cols-3 gap-1 bg-[#0B0E14] p-0.5 rounded border border-slate-800">
-          {(['iir', 'fir', 'analog'] as const).map((fam) => (
+        <div className="grid grid-cols-4 gap-0.5 bg-[#0B0E14] p-0.5 rounded border border-slate-800">
+          {(['iir', 'fir', 'analog', 'spice'] as const).map((fam) => (
             <button
               key={fam}
               type="button"
               onClick={() => handleFamilyChange(fam)}
-              className={`py-1 px-1 rounded text-[11px] font-medium transition-colors ${
+              className={`py-1 px-1 rounded text-[10.5px] font-medium transition-colors ${
                 config.family === fam
                   ? 'bg-slate-800 text-amber-300'
                   : 'text-slate-400 hover:text-slate-200'
@@ -246,13 +288,150 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                 ? t('iirLabel')
                 : fam === 'fir'
                   ? t('firLabel')
-                  : t('analogLabel')}
+                  : fam === 'analog'
+                    ? t('analogLabel')
+                    : t('spiceLabel')}
             </button>
           ))}
         </div>
       </div>
 
-      {config.family === 'analog' ? (
+      {config.family === 'spice' ? (
+        <div className="space-y-2.5">
+          {/* Template picker & file upload */}
+          <div className="flex items-center gap-1.5">
+            <select
+              defaultValue=""
+              onChange={(e) => {
+                const tpl = SPICE_TEMPLATES.find((s) => s.id === e.target.value);
+                if (tpl) updateSpiceNetlist(tpl.netlist);
+              }}
+              className="flex-1 bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1 text-[11px] text-amber-300"
+            >
+              <option value="" disabled>
+                {t('spiceTemplate')}...
+              </option>
+              {SPICE_TEMPLATES.map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>
+                  {locale === 'en' ? tpl.labelEn : tpl.labelZh}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => spiceFileRef.current?.click()}
+              title={t('spiceImportBtn')}
+              className="shrink-0 flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-cyan-300"
+            >
+              <FileUp className="w-3.5 h-3.5" />
+              <span>.cir</span>
+            </button>
+            <input
+              ref={spiceFileRef}
+              type="file"
+              accept=".cir,.sp,.net,.spice,.txt"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleSpiceFile(f);
+                e.target.value = '';
+              }}
+            />
+          </div>
+
+          {/* Live SPICE editor */}
+          <div>
+            <label className="block text-[11px] text-slate-400 mb-1">
+              {t('spiceNetlistLabel')}
+            </label>
+            <textarea
+              rows={7}
+              spellCheck={false}
+              value={config.spice.netlist}
+              onChange={(e) => updateSpiceNetlist(e.target.value)}
+              className={`w-full bg-[#0B0E14] border rounded p-2 text-[11px] font-mono text-emerald-200 leading-relaxed focus:outline-none ${
+                spiceParse.error
+                  ? 'border-rose-500/70'
+                  : 'border-slate-700/80 focus:border-amber-400'
+              }`}
+            />
+          </div>
+
+          {spiceParse.error ? (
+            <div className="p-2 rounded bg-rose-500/10 border border-rose-500/30 text-[11px] font-mono text-rose-300">
+              {spiceParse.error}
+            </div>
+          ) : (
+            spiceParse.parsed && (
+              <div className="space-y-2">
+                <div className="px-2 py-1.5 rounded bg-[#0B0E14] border border-slate-800 flex items-center justify-between text-[10.5px] font-mono">
+                  <span className="text-emerald-300">
+                    ✓ {spiceParse.parsed.elements.length} {t('spiceSummaryElems')} ·{' '}
+                    {spiceParse.parsed.nodes.length} {t('spiceSummaryNodes')}
+                  </span>
+                  <span className="text-slate-400">
+                    {spiceParse.parsed.counts.r}R {spiceParse.parsed.counts.l}L{' '}
+                    {spiceParse.parsed.counts.c}C
+                    {spiceParse.parsed.counts.e > 0 ? ` ${spiceParse.parsed.counts.e}E` : ''}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10.5px] text-slate-400 mb-0.5">
+                      {t('spiceInputNode')}
+                    </label>
+                    <select
+                      value={
+                        spiceParse.parsed.nodes.includes(config.spice.inputNode)
+                          ? config.spice.inputNode
+                          : spiceParse.parsed.defaultInputNode
+                      }
+                      onChange={(e) =>
+                        update({ spice: { ...config.spice, inputNode: e.target.value } })
+                      }
+                      className="w-full bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1 text-xs font-mono text-cyan-300"
+                    >
+                      {spiceParse.parsed.nodes.map((nd) => (
+                        <option key={nd} value={nd}>
+                          {nd}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10.5px] text-slate-400 mb-0.5">
+                      {t('spiceOutputNode')}
+                    </label>
+                    <select
+                      value={
+                        spiceParse.parsed.nodes.includes(config.spice.outputNode)
+                          ? config.spice.outputNode
+                          : spiceParse.parsed.defaultOutputNode
+                      }
+                      onChange={(e) =>
+                        update({ spice: { ...config.spice, outputNode: e.target.value } })
+                      }
+                      className="w-full bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1 text-xs font-mono text-amber-300"
+                    >
+                      {spiceParse.parsed.nodes.map((nd) => (
+                        <option key={nd} value={nd}>
+                          V({nd})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )
+          )}
+
+          <p className="text-[10px] font-mono text-slate-500 leading-relaxed">
+            {t('spiceSyntaxHint')}
+          </p>
+        </div>
+      ) : config.family === 'analog' ? (
         <div className="space-y-2.5">
           {/* Topology dropdown + Auto-tune */}
           <div className="space-y-1.5">
@@ -260,7 +439,9 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
               <label className="text-[11px] text-slate-400">{t('analogTopology')}</label>
               <button
                 type="button"
-                onClick={() => update({ analog: suggestAnalogParams(config.analog.topology, sampleRate) })}
+                onClick={() =>
+                  update({ analog: suggestAnalogParams(config.analog.topology, sampleRate) })
+                }
                 className="flex items-center gap-1 text-[10px] font-medium text-cyan-300 hover:text-cyan-200"
               >
                 <Sparkles className="w-3 h-3" />
@@ -280,14 +461,14 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
             </select>
           </div>
 
-          {/* Live SVG Schematic */}
           <CircuitSchematic params={config.analog} />
 
-          {/* Derived f0 / Q / BW telemetry */}
           <div className="p-2 rounded bg-[#0B0E14] border border-slate-800 space-y-1.5 text-[11px] font-mono">
             <div className="flex justify-between">
               <span className="text-slate-500">{qVal !== null ? 'f₀' : 'fc'}</span>
-              <span className="text-emerald-300 font-semibold">{formatFreq(analogSummary.fcHz)}</span>
+              <span className="text-emerald-300 font-semibold">
+                {formatFreq(analogSummary.fcHz)}
+              </span>
             </div>
             {qVal !== null && (
               <div className="flex justify-between">
@@ -306,7 +487,6 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
             )}
           </div>
 
-          {/* Physical R / L / C controls */}
           <div className="space-y-2.5 pt-1">
             <ComponentInput
               label={config.analog.topology === 'sallen-key-lp' ? t('resistorR1') : t('resistorR')}

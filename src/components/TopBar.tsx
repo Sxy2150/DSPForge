@@ -79,7 +79,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <div className="flex items-center gap-1.5">
               <span className="font-semibold tracking-tight text-sm text-slate-100">DSPForge</span>
               <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/25">
-                v0.1
+                v0.2
               </span>
             </div>
             <p className="hidden xl:block text-[10px] text-slate-500">{t('brandSub')}</p>

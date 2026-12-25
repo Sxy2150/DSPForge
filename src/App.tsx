@@ -10,6 +10,7 @@ import { TopBar } from './components/TopBar';
 import { Viewport, type ViewportHandle } from './components/Viewport';
 import { I18nProvider } from './i18n/I18nContext';
 import { suggestAnalogParams } from './dsp/analog';
+import { SPICE_TEMPLATES } from './dsp/spice';
 import { parseCsvText, parseWavBuffer, type ParsedFileSignal } from './sources/fileParser';
 import {
   DEFAULT_GENERATOR_CONFIG,
@@ -46,6 +47,11 @@ const DEFAULT_FILTER: FilterConfig = {
   cutoffHighHz: 1500,
   window: 'hamming',
   analog: suggestAnalogParams('rlc-bp', DEFAULT_GENERATOR_CONFIG.sampleRate),
+  spice: {
+    netlist: SPICE_TEMPLATES[2].netlist,
+    inputNode: 'in',
+    outputNode: 'out',
+  },
 };
 
 const Workbench: React.FC = () => {

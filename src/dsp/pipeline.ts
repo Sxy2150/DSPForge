@@ -4,11 +4,54 @@ import { computeSpectrum } from './fft';
 import { applyFir, designFir, firFrequencyResponseDb } from './fir';
 import { applySos, designButterworthSos, sosFrequencyResponseDb } from './iir';
 import { computeMetrics } from './metrics';
+import { applySpiceCircuit, parseSpiceNetlist, spiceFrequencyResponseDb } from './spice';
 
 export function designActiveFilter(
   filter: DspRequest['filter'],
   sampleRate: number,
 ): FilterDesignResult {
+  if (filter.family === 'spice') {
+    try {
+      const parsed = parseSpiceNetlist(filter.spice.netlist);
+      const inNode = parsed.nodes.includes(filter.spice.inputNode)
+        ? filter.spice.inputNode
+        : parsed.defaultInputNode;
+      const outNode = parsed.nodes.includes(filter.spice.outputNode)
+        ? filter.spice.outputNode
+        : parsed.defaultOutputNode;
+      return {
+        family: 'spice',
+        mode: filter.mode,
+        order: parsed.counts.c + parsed.counts.l,
+        sampleRate,
+        cutoffLowHz: 0,
+        cutoffHighHz: sampleRate / 2,
+        title: parsed.title,
+        netlist: filter.spice.netlist,
+        inputNode: inNode,
+        outputNode: outNode,
+        nodeCount: parsed.nodes.length,
+        elementCount: parsed.elements.length,
+        error: null,
+      };
+    } catch (err) {
+      return {
+        family: 'spice',
+        mode: filter.mode,
+        order: 0,
+        sampleRate,
+        cutoffLowHz: 0,
+        cutoffHighHz: sampleRate / 2,
+        title: 'Invalid SPICE Netlist',
+        netlist: filter.spice.netlist,
+        inputNode: filter.spice.inputNode,
+        outputNode: filter.spice.outputNode,
+        nodeCount: 0,
+        elementCount: 0,
+        error: err instanceof Error ? err.message : 'Failed to parse SPICE netlist',
+      };
+    }
+  }
   if (filter.family === 'analog') {
     return designAnalogCircuit(filter.analog, sampleRate);
   }
@@ -68,7 +111,43 @@ export function processFrame(req: DspRequest): DspResponse {
   let filteredSamples: Float64Array;
   let filterResponseDb: Float64Array;
 
-  if (design.family === 'fir') {
+  if (design.family === 'spice') {
+    if (design.error) {
+      const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      return {
+        id,
+        sampleRate,
+        rawSamples: samples,
+        filteredSamples: null,
+        freqs: rawSpec.freqs,
+        rawMagDb: rawSpec.magDb,
+        rawMagLinear: rawSpec.magLinear,
+        filteredMagDb: null,
+        filteredMagLinear: null,
+        filterResponseDb: null,
+        rawPeaks: rawSpec.peaks,
+        filteredPeaks: null,
+        rawMetrics,
+        filteredMetrics: null,
+        design,
+        computeMs: t1 - t0,
+      };
+    }
+    const parsed = parseSpiceNetlist(design.netlist);
+    filteredSamples = applySpiceCircuit(
+      parsed,
+      samples,
+      sampleRate,
+      design.inputNode,
+      design.outputNode,
+    );
+    filterResponseDb = spiceFrequencyResponseDb(
+      parsed,
+      rawSpec.freqs,
+      design.inputNode,
+      design.outputNode,
+    );
+  } else if (design.family === 'fir') {
     filteredSamples = applyFir(samples, design.taps);
     filterResponseDb = firFrequencyResponseDb(design.taps, rawSpec.freqs, sampleRate);
   } else {
