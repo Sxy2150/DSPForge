@@ -47,3 +47,23 @@ export function formatTimeDelta(deltaInUnit: number, unit: string): {
   const invFreqText = sec > 1e-12 ? formatFreq(1 / sec) : '';
   return { timeText, invFreqText };
 }
+
+export function formatOhm(val: number): string {
+  if (val >= 1e6) return `${(val / 1e6).toFixed(2)} MΩ`;
+  if (val >= 1e3) return `${(val / 1e3).toFixed(2)} kΩ`;
+  return `${val.toFixed(val >= 100 ? 0 : 1)} Ω`;
+}
+
+export function formatFarad(val: number): string {
+  if (val >= 1e-3) return `${(val * 1e3).toFixed(2)} mF`;
+  if (val >= 1e-6) return `${(val * 1e6).toFixed(2)} µF`;
+  if (val >= 1e-9) return `${(val * 1e9).toFixed(2)} nF`;
+  return `${(val * 1e12).toFixed(1)} pF`;
+}
+
+export function formatHenry(val: number): string {
+  if (val >= 1) return `${val.toFixed(2)} H`;
+  if (val >= 1e-3) return `${(val * 1e3).toFixed(2)} mH`;
+  if (val >= 1e-6) return `${(val * 1e6).toFixed(2)} µH`;
+  return `${(val * 1e9).toFixed(1)} nH`;
+}

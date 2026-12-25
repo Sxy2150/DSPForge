@@ -4,6 +4,7 @@ import { processFrame } from '../../src/dsp/pipeline';
 import { generateFilterCode } from '../../src/dsp/codegen';
 import { designFir } from '../../src/dsp/fir';
 import { designButterworthSos } from '../../src/dsp/iir';
+import { suggestAnalogParams } from '../../src/dsp/analog';
 
 describe('Signal metrics & DSP pipeline', () => {
   it('computes accurate DC, Vpp, and RMS on sine + DC offset', () => {
@@ -41,6 +42,7 @@ describe('Signal metrics & DSP pipeline', () => {
         cutoffLowHz: 500,
         cutoffHighHz: 1500,
         window: 'hamming',
+        analog: suggestAnalogParams('rc-lp', fs),
       },
     });
     expect(bypassed.filteredSamples).toBeNull();
@@ -60,6 +62,7 @@ describe('Signal metrics & DSP pipeline', () => {
         cutoffLowHz: 500,
         cutoffHighHz: 1500,
         window: 'hamming',
+        analog: suggestAnalogParams('rc-lp', fs),
       },
     });
     expect(active.filteredSamples).not.toBeNull();

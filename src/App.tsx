@@ -9,6 +9,7 @@ import { SourcePanel } from './components/SourcePanel';
 import { TopBar } from './components/TopBar';
 import { Viewport, type ViewportHandle } from './components/Viewport';
 import { I18nProvider } from './i18n/I18nContext';
+import { suggestAnalogParams } from './dsp/analog';
 import { parseCsvText, parseWavBuffer, type ParsedFileSignal } from './sources/fileParser';
 import {
   DEFAULT_GENERATOR_CONFIG,
@@ -44,6 +45,7 @@ const DEFAULT_FILTER: FilterConfig = {
   cutoffLowHz: 500,
   cutoffHighHz: 1500,
   window: 'hamming',
+  analog: suggestAnalogParams('rlc-bp', DEFAULT_GENERATOR_CONFIG.sampleRate),
 };
 
 const Workbench: React.FC = () => {
@@ -207,6 +209,10 @@ const Workbench: React.FC = () => {
           Math.round(nextCfg.sampleRate * 0.01),
           Math.min(Math.floor(nextCfg.sampleRate * 0.49), Math.round(prev.cutoffHighHz * ratio)),
         ),
+        analog:
+          prev.family === 'analog'
+            ? suggestAnalogParams(prev.analog.topology, nextCfg.sampleRate)
+            : prev.analog,
       }));
     }
     setGeneratorConfig(nextCfg);

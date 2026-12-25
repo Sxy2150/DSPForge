@@ -1,4 +1,5 @@
 import type { DspRequest, DspResponse, FilterDesignResult } from '../types/signal';
+import { designAnalogCircuit } from './analog';
 import { computeSpectrum } from './fft';
 import { applyFir, designFir, firFrequencyResponseDb } from './fir';
 import { applySos, designButterworthSos, sosFrequencyResponseDb } from './iir';
@@ -8,6 +9,9 @@ export function designActiveFilter(
   filter: DspRequest['filter'],
   sampleRate: number,
 ): FilterDesignResult {
+  if (filter.family === 'analog') {
+    return designAnalogCircuit(filter.analog, sampleRate);
+  }
   if (filter.family === 'fir') {
     return designFir({
       mode: filter.mode,

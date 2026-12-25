@@ -1,8 +1,17 @@
-import React from 'react';
-import { Code2 } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Code2, Sparkles } from 'lucide-react';
+import { buildAnalogTransfer, suggestAnalogParams } from '../dsp/analog';
 import { useI18n } from '../i18n/I18nContext';
-import type { FilterConfig, FilterFamily, FilterMode, WindowType } from '../types/signal';
+import type {
+  AnalogCircuitParams,
+  AnalogTopology,
+  FilterConfig,
+  FilterFamily,
+  FilterMode,
+  WindowType,
+} from '../types/signal';
 import { formatFreq } from '../utils/format';
+import { CircuitSchematic } from './CircuitSchematic';
 
 interface FilterPanelProps {
   config: FilterConfig;
@@ -10,6 +19,101 @@ interface FilterPanelProps {
   onChange: (cfg: FilterConfig) => void;
   onOpenExport: () => void;
 }
+
+interface UnitOption {
+  label: string;
+  mult: number;
+}
+
+const OHM_UNITS: UnitOption[] = [
+  { label: 'Ω', mult: 1 },
+  { label: 'kΩ', mult: 1e3 },
+  { label: 'MΩ', mult: 1e6 },
+];
+
+const FARAD_UNITS: UnitOption[] = [
+  { label: 'pF', mult: 1e-12 },
+  { label: 'nF', mult: 1e-9 },
+  { label: 'µF', mult: 1e-6 },
+  { label: 'mF', mult: 1e-3 },
+];
+
+const HENRY_UNITS: UnitOption[] = [
+  { label: 'nH', mult: 1e-9 },
+  { label: 'µH', mult: 1e-6 },
+  { label: 'mH', mult: 1e-3 },
+  { label: 'H', mult: 1 },
+];
+
+function bestUnitIndex(val: number, units: UnitOption[]): number {
+  for (let i = units.length - 1; i >= 0; i--) {
+    if (val >= units[i].mult * 0.999) return i;
+  }
+  return 0;
+}
+
+const ComponentInput: React.FC<{
+  label: string;
+  value: number;
+  units: UnitOption[];
+  accentClass: string;
+  onChange: (val: number) => void;
+}> = ({ label, value, units, accentClass, onChange }) => {
+  const unitIdx = bestUnitIndex(value, units);
+  const unit = units[unitIdx];
+  const displayVal = Number((value / unit.mult).toPrecision(4));
+
+  // Log slider covering 0.1x to 1000x of current unit scale
+  const minLog = Math.log10(units[0].mult);
+  const maxLog = Math.log10(units[units.length - 1].mult * 100);
+  const currLog = Math.max(minLog, Math.min(maxLog, Math.log10(Math.max(1e-15, value))));
+
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <span className="text-slate-400">{label}</span>
+        <div className="flex items-center gap-1">
+          <input
+            type="number"
+            step="any"
+            min={0.001}
+            value={displayVal}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (Number.isFinite(n) && n > 0) {
+                onChange(n * unit.mult);
+              }
+            }}
+            className={`w-16 bg-[#0B0E14] border border-slate-700/80 rounded px-1.5 py-0.5 text-[11px] font-mono text-right ${accentClass}`}
+          />
+          <select
+            value={unitIdx}
+            onChange={(e) => {
+              const nextUnit = units[Number(e.target.value)];
+              onChange(displayVal * nextUnit.mult);
+            }}
+            className="bg-[#0B0E14] border border-slate-700/80 rounded px-1 py-0.5 text-[11px] font-mono text-slate-300"
+          >
+            {units.map((u, idx) => (
+              <option key={u.label} value={idx}>
+                {u.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <input
+        type="range"
+        min={minLog}
+        max={maxLog}
+        step={0.02}
+        value={currLog}
+        onChange={(e) => onChange(Math.pow(10, Number(e.target.value)))}
+        className="w-full h-1.5"
+      />
+    </div>
+  );
+};
 
 export const FilterPanel: React.FC<FilterPanelProps> = ({
   config,
@@ -22,6 +126,11 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   const maxHz = Math.max(minHz + 10, Math.floor(sampleRate * 0.49));
   const stepHz = Math.max(1, Math.round((maxHz - minHz) / 400));
   const isBand = config.mode === 'bandpass' || config.mode === 'bandstop';
+
+  const analogSummary = useMemo(
+    () => buildAnalogTransfer(config.analog),
+    [config.analog],
+  );
 
   const update = (patch: Partial<FilterConfig>) => {
     const next = { ...config, ...patch };
@@ -42,12 +151,30 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
     onChange(next);
   };
 
+  const updateAnalog = (patch: Partial<AnalogCircuitParams>) => {
+    update({ analog: { ...config.analog, ...patch } });
+  };
+
   const handleFamilyChange = (family: FilterFamily) => {
+    if (family === 'analog') {
+      const outOfBand =
+        analogSummary.fcHz < sampleRate * 0.002 || analogSummary.fcHz > sampleRate * 0.45;
+      update({
+        family,
+        enabled: true,
+        ...(outOfBand ? { analog: suggestAnalogParams(config.analog.topology, sampleRate) } : {}),
+      });
+      return;
+    }
     const order =
       family === 'iir'
         ? Math.min(8, Math.max(1, config.order > 8 ? 4 : config.order))
         : Math.max(16, Math.min(128, config.order < 16 ? 48 : config.order));
     update({ family, order });
+  };
+
+  const handleTopologyChange = (topology: AnalogTopology) => {
+    update({ analog: suggestAnalogParams(topology, sampleRate) });
   };
 
   const modes: Array<{ id: FilterMode; label: string }> = [
@@ -57,8 +184,27 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
     { id: 'bandstop', label: t('bandstop') },
   ];
 
+  const topologies: Array<{ id: AnalogTopology; label: string }> = [
+    { id: 'rc-lp', label: t('topoRcLp') },
+    { id: 'rc-hp', label: t('topoRcHp') },
+    { id: 'rlc-lp', label: t('topoRlcLp') },
+    { id: 'rlc-bp', label: t('topoRlcBp') },
+    { id: 'rlc-bs', label: t('topoRlcBs') },
+    { id: 'sallen-key-lp', label: t('topoSallenKey') },
+  ];
+
   const clampedLow = Math.min(maxHz, Math.max(minHz, Math.round(config.cutoffLowHz)));
   const clampedHigh = Math.min(maxHz, Math.max(minHz, Math.round(config.cutoffHighHz)));
+
+  const qVal = analogSummary.qFactor;
+  const dampingLabel =
+    qVal === null
+      ? null
+      : qVal > 0.78
+        ? { text: t('dampingUnder'), cls: 'text-amber-300 bg-amber-500/15 border-amber-500/30' }
+        : qVal >= 0.65
+          ? { text: t('dampingCrit'), cls: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30' }
+          : { text: t('dampingOver'), cls: 'text-slate-300 bg-slate-800 border-slate-700' };
 
   return (
     <div className="space-y-3">
@@ -81,112 +227,230 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
         </button>
       </label>
 
+      {/* Architecture Selector: IIR / FIR / Analog Circuit */}
       <div>
         <label className="block text-[11px] text-slate-400 mb-1">{t('filterFamily')}</label>
-        <div className="grid grid-cols-2 gap-1 bg-[#0B0E14] p-0.5 rounded border border-slate-800">
-          {(['iir', 'fir'] as const).map((fam) => (
+        <div className="grid grid-cols-3 gap-1 bg-[#0B0E14] p-0.5 rounded border border-slate-800">
+          {(['iir', 'fir', 'analog'] as const).map((fam) => (
             <button
               key={fam}
               type="button"
               onClick={() => handleFamilyChange(fam)}
-              className={`py-1 px-1.5 rounded text-[11px] font-medium transition-colors ${
+              className={`py-1 px-1 rounded text-[11px] font-medium transition-colors ${
                 config.family === fam
                   ? 'bg-slate-800 text-amber-300'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              {fam === 'iir' ? t('iirLabel') : t('firLabel')}
+              {fam === 'iir'
+                ? t('iirLabel')
+                : fam === 'fir'
+                  ? t('firLabel')
+                  : t('analogLabel')}
             </button>
           ))}
         </div>
       </div>
 
-      <div>
-        <label className="block text-[11px] text-slate-400 mb-1">{t('filterMode')}</label>
-        <div className="grid grid-cols-2 gap-1">
-          {modes.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => update({ mode: m.id })}
-              className={`py-1 px-2 rounded text-[11px] border transition-colors ${
-                config.mode === m.id
-                  ? 'bg-amber-500/15 border-amber-500/50 text-amber-300 font-medium'
-                  : 'bg-[#0B0E14] border-slate-800 text-slate-400 hover:text-slate-200'
-              }`}
+      {config.family === 'analog' ? (
+        <div className="space-y-2.5">
+          {/* Topology dropdown + Auto-tune */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] text-slate-400">{t('analogTopology')}</label>
+              <button
+                type="button"
+                onClick={() => update({ analog: suggestAnalogParams(config.analog.topology, sampleRate) })}
+                className="flex items-center gap-1 text-[10px] font-medium text-cyan-300 hover:text-cyan-200"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>{t('autoMatchFs')}</span>
+              </button>
+            </div>
+            <select
+              value={config.analog.topology}
+              onChange={(e) => handleTopologyChange(e.target.value as AnalogTopology)}
+              className="w-full bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1 text-xs text-amber-300"
             >
-              {m.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div>
-        <div className="flex justify-between text-[11px] font-mono">
-          <span className="text-slate-400">{t('order')}</span>
-          <span className="text-amber-300">
-            {config.order} ({config.family === 'fir' ? `${config.order + 1} ${t('tapsUnit')}` : `${Math.ceil(config.order / 2)} ${t('sosUnit')}`})
-          </span>
-        </div>
-        <input
-          type="range"
-          min={config.family === 'iir' ? 1 : 8}
-          max={config.family === 'iir' ? 8 : 160}
-          step={config.family === 'iir' ? 1 : 2}
-          value={config.order}
-          onChange={(e) => update({ order: Number(e.target.value) })}
-          className="w-full h-1.5"
-        />
-      </div>
-
-      <div>
-        <div className="flex justify-between text-[11px] font-mono">
-          <span className="text-slate-400">{isBand ? t('cutoffLow') : t('cutoff')}</span>
-          <span className="text-amber-300">{formatFreq(clampedLow)}</span>
-        </div>
-        <input
-          type="range"
-          min={minHz}
-          max={maxHz}
-          step={stepHz}
-          value={clampedLow}
-          onChange={(e) => update({ cutoffLowHz: Number(e.target.value) })}
-          className="w-full h-1.5"
-        />
-      </div>
-
-      {isBand && (
-        <div>
-          <div className="flex justify-between text-[11px] font-mono">
-            <span className="text-slate-400">{t('cutoffHigh')}</span>
-            <span className="text-amber-300">{formatFreq(clampedHigh)}</span>
+              {topologies.map((tp) => (
+                <option key={tp.id} value={tp.id}>
+                  {tp.label}
+                </option>
+              ))}
+            </select>
           </div>
-          <input
-            type="range"
-            min={minHz}
-            max={maxHz}
-            step={stepHz}
-            value={clampedHigh}
-            onChange={(e) => update({ cutoffHighHz: Number(e.target.value) })}
-            className="w-full h-1.5"
-          />
-        </div>
-      )}
 
-      {config.family === 'fir' && (
-        <div>
-          <label className="block text-[11px] text-slate-400 mb-1">{t('firWindow')}</label>
-          <select
-            value={config.window}
-            onChange={(e) => update({ window: e.target.value as WindowType })}
-            className="w-full bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1 text-xs font-mono text-slate-200"
-          >
-            <option value="hamming">{t('winHamming')}</option>
-            <option value="hann">{t('winHann')}</option>
-            <option value="blackman">{t('winBlackman')}</option>
-            <option value="rectangular">{t('winRect')}</option>
-          </select>
+          {/* Live SVG Schematic */}
+          <CircuitSchematic params={config.analog} />
+
+          {/* Derived f0 / Q / BW telemetry */}
+          <div className="p-2 rounded bg-[#0B0E14] border border-slate-800 space-y-1.5 text-[11px] font-mono">
+            <div className="flex justify-between">
+              <span className="text-slate-500">{qVal !== null ? 'f₀' : 'fc'}</span>
+              <span className="text-emerald-300 font-semibold">{formatFreq(analogSummary.fcHz)}</span>
+            </div>
+            {qVal !== null && (
+              <div className="flex justify-between">
+                <span className="text-slate-500">Q / BW</span>
+                <span className="text-slate-200">
+                  {qVal.toFixed(2)} · {formatFreq(analogSummary.bandwidthHz ?? 0)}
+                </span>
+              </div>
+            )}
+            {dampingLabel && (
+              <div
+                className={`text-[10px] text-center py-0.5 px-1.5 rounded border ${dampingLabel.cls}`}
+              >
+                {dampingLabel.text}
+              </div>
+            )}
+          </div>
+
+          {/* Physical R / L / C controls */}
+          <div className="space-y-2.5 pt-1">
+            <ComponentInput
+              label={config.analog.topology === 'sallen-key-lp' ? t('resistorR1') : t('resistorR')}
+              value={config.analog.rOhm}
+              units={OHM_UNITS}
+              accentClass="text-cyan-300"
+              onChange={(rOhm) => updateAnalog({ rOhm })}
+            />
+
+            {config.analog.topology === 'sallen-key-lp' && (
+              <ComponentInput
+                label={t('resistorR2')}
+                value={config.analog.r2Ohm}
+                units={OHM_UNITS}
+                accentClass="text-cyan-300"
+                onChange={(r2Ohm) => updateAnalog({ r2Ohm })}
+              />
+            )}
+
+            {(config.analog.topology === 'rlc-lp' ||
+              config.analog.topology === 'rlc-bp' ||
+              config.analog.topology === 'rlc-bs') && (
+              <ComponentInput
+                label={t('inductorL')}
+                value={config.analog.lHenry}
+                units={HENRY_UNITS}
+                accentClass="text-emerald-300"
+                onChange={(lHenry) => updateAnalog({ lHenry })}
+              />
+            )}
+
+            <ComponentInput
+              label={config.analog.topology === 'sallen-key-lp' ? t('capacitorC1') : t('capacitorC')}
+              value={config.analog.cFarad}
+              units={FARAD_UNITS}
+              accentClass="text-amber-300"
+              onChange={(cFarad) => updateAnalog({ cFarad })}
+            />
+
+            {config.analog.topology === 'sallen-key-lp' && (
+              <ComponentInput
+                label={t('capacitorC2')}
+                value={config.analog.c2Farad}
+                units={FARAD_UNITS}
+                accentClass="text-amber-300"
+                onChange={(c2Farad) => updateAnalog({ c2Farad })}
+              />
+            )}
+          </div>
         </div>
+      ) : (
+        <>
+          <div>
+            <label className="block text-[11px] text-slate-400 mb-1">{t('filterMode')}</label>
+            <div className="grid grid-cols-2 gap-1">
+              {modes.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => update({ mode: m.id })}
+                  className={`py-1 px-2 rounded text-[11px] border transition-colors ${
+                    config.mode === m.id
+                      ? 'bg-amber-500/15 border-amber-500/50 text-amber-300 font-medium'
+                      : 'bg-[#0B0E14] border-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="flex justify-between text-[11px] font-mono">
+              <span className="text-slate-400">{t('order')}</span>
+              <span className="text-amber-300">
+                {config.order} (
+                {config.family === 'fir'
+                  ? `${config.order + 1} ${t('tapsUnit')}`
+                  : `${Math.ceil(config.order / 2)} ${t('sosUnit')}`}
+                )
+              </span>
+            </div>
+            <input
+              type="range"
+              min={config.family === 'iir' ? 1 : 8}
+              max={config.family === 'iir' ? 8 : 160}
+              step={config.family === 'iir' ? 1 : 2}
+              value={config.order}
+              onChange={(e) => update({ order: Number(e.target.value) })}
+              className="w-full h-1.5"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-[11px] font-mono">
+              <span className="text-slate-400">{isBand ? t('cutoffLow') : t('cutoff')}</span>
+              <span className="text-amber-300">{formatFreq(clampedLow)}</span>
+            </div>
+            <input
+              type="range"
+              min={minHz}
+              max={maxHz}
+              step={stepHz}
+              value={clampedLow}
+              onChange={(e) => update({ cutoffLowHz: Number(e.target.value) })}
+              className="w-full h-1.5"
+            />
+          </div>
+
+          {isBand && (
+            <div>
+              <div className="flex justify-between text-[11px] font-mono">
+                <span className="text-slate-400">{t('cutoffHigh')}</span>
+                <span className="text-amber-300">{formatFreq(clampedHigh)}</span>
+              </div>
+              <input
+                type="range"
+                min={minHz}
+                max={maxHz}
+                step={stepHz}
+                value={clampedHigh}
+                onChange={(e) => update({ cutoffHighHz: Number(e.target.value) })}
+                className="w-full h-1.5"
+              />
+            </div>
+          )}
+
+          {config.family === 'fir' && (
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">{t('firWindow')}</label>
+              <select
+                value={config.window}
+                onChange={(e) => update({ window: e.target.value as WindowType })}
+                className="w-full bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1 text-xs font-mono text-slate-200"
+              >
+                <option value="hamming">{t('winHamming')}</option>
+                <option value="hann">{t('winHann')}</option>
+                <option value="blackman">{t('winBlackman')}</option>
+                <option value="rectangular">{t('winRect')}</option>
+              </select>
+            </div>
+          )}
+        </>
       )}
 
       <button

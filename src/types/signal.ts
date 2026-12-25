@@ -2,7 +2,24 @@ export type SignalSourceKind = 'generator' | 'file' | 'serial';
 
 export type WindowType = 'rectangular' | 'hann' | 'hamming' | 'blackman';
 
-export type FilterFamily = 'fir' | 'iir';
+export type FilterFamily = 'fir' | 'iir' | 'analog';
+
+export type AnalogTopology =
+  | 'rc-lp'
+  | 'rc-hp'
+  | 'rlc-lp'
+  | 'rlc-bp'
+  | 'rlc-bs'
+  | 'sallen-key-lp';
+
+export interface AnalogCircuitParams {
+  topology: AnalogTopology;
+  rOhm: number;
+  r2Ohm: number; // Used by Sallen-Key
+  cFarad: number;
+  c2Farad: number; // Used by Sallen-Key
+  lHenry: number; // Used by RLC topologies
+}
 
 export type FilterMode = 'lowpass' | 'highpass' | 'bandpass' | 'bandstop';
 
@@ -28,6 +45,7 @@ export interface FilterConfig {
   cutoffLowHz: number;
   cutoffHighHz: number;
   window: WindowType;
+  analog: AnalogCircuitParams;
 }
 
 export interface SosSection {
@@ -59,7 +77,22 @@ export interface IirDesignResult {
   cutoffHighHz: number;
 }
 
-export type FilterDesignResult = FirDesignResult | IirDesignResult;
+export interface AnalogDesignResult {
+  family: 'analog';
+  topology: AnalogTopology;
+  mode: FilterMode;
+  order: number;
+  sections: SosSection[];
+  sampleRate: number;
+  cutoffLowHz: number;
+  cutoffHighHz: number;
+  fcHz: number;
+  qFactor: number | null;
+  bandwidthHz: number | null;
+  params: AnalogCircuitParams;
+}
+
+export type FilterDesignResult = FirDesignResult | IirDesignResult | AnalogDesignResult;
 
 export interface SpectrumPeak {
   bin: number;
