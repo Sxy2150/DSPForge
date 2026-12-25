@@ -2,6 +2,7 @@ import type { SpectrumPeak, TriggerStatus } from '../types/signal';
 import { decimateMinMax } from './decimate';
 
 export type ScopeDomain = 'time' | 'frequency';
+export type InterpMode = 'auto' | 'sinx' | 'linear';
 
 export interface CursorReadout {
   domain: ScopeDomain;
@@ -101,14 +102,19 @@ export class ScopeCanvas {
   private data: ScopeDataPayload | null = null;
   private viewStartFrac = 0;
   private viewEndFrac = 1;
+  private manualYRange: [number, number] | null = null;
+  private interpMode: InterpMode = 'auto';
 
   private cursorsEnabled = false;
   private cursorAFrac = 0.28;
   private cursorBFrac = 0.68;
   private dragTarget: 'none' | 'pan' | 'cursorA' | 'cursorB' = 'none';
   private dragStartX = 0;
+  private dragStartY = 0;
   private dragStartViewStart = 0;
   private dragStartViewEnd = 1;
+  private dragStartYRange: [number, number] | null = null;
+  private lastComputedYRange: [number, number] = [-1, 1];
   private hoverX: number | null = null;
   private hoverY: number | null = null;
   private heldTimeRange: [number, number] | null = null;
@@ -142,9 +148,29 @@ export class ScopeCanvas {
     this.emitCursorReadout();
   }
 
+  setInterpMode(mode: InterpMode): void {
+    this.interpMode = mode;
+    this.render();
+  }
+
+  zoomY(factor: number): void {
+    const [yMin, yMax] = this.manualYRange ?? this.lastComputedYRange;
+    const center = 0.5 * (yMin + yMax);
+    const half = Math.max(1e-5, 0.5 * (yMax - yMin) * factor);
+    this.manualYRange = [center - half, center + half];
+    this.render();
+  }
+
+  resetYZoom(): void {
+    this.manualYRange = null;
+    this.heldTimeRange = null;
+    this.render();
+  }
+
   resetZoom(): void {
     this.viewStartFrac = 0;
     this.viewEndFrac = 1;
+    this.manualYRange = null;
     this.heldTimeRange = null;
     this.render();
     this.emitCursorReadout();
@@ -219,11 +245,26 @@ export class ScopeCanvas {
     e.preventDefault();
     const rect = this.canvas.getBoundingClientRect();
     const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
     const plot = this.plotRect();
+    const zoomFactor = e.deltaY < 0 ? 0.8 : 1.25;
+
+    // Shift + Wheel OR scrolling over the left Y-axis tick strip zooms Y axis
+    if (e.shiftKey || px < plot.left) {
+      const [yMin, yMax] = this.manualYRange ?? this.lastComputedYRange;
+      const relY = Math.max(0, Math.min(1, (py - plot.top) / plot.height));
+      const anchorVal = yMax - relY * (yMax - yMin);
+      const newSpan = Math.max(1e-4, (yMax - yMin) * zoomFactor);
+      const nextMax = anchorVal + relY * newSpan;
+      const nextMin = nextMax - newSpan;
+      this.manualYRange = [nextMin, nextMax];
+      this.render();
+      return;
+    }
+
     const rel = Math.max(0, Math.min(1, (px - plot.left) / plot.width));
     const anchor = this.viewStartFrac + rel * (this.viewEndFrac - this.viewStartFrac);
 
-    const zoomFactor = e.deltaY < 0 ? 0.8 : 1.25;
     const oldSpan = this.viewEndFrac - this.viewStartFrac;
     const newSpan = Math.max(0.002, Math.min(1, oldSpan * zoomFactor));
 
@@ -246,6 +287,7 @@ export class ScopeCanvas {
   private onPointerDown = (e: PointerEvent): void => {
     const rect = this.canvas.getBoundingClientRect();
     const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
     const plot = this.plotRect();
 
     if (this.cursorsEnabled) {
@@ -265,8 +307,10 @@ export class ScopeCanvas {
 
     this.dragTarget = 'pan';
     this.dragStartX = px;
+    this.dragStartY = py;
     this.dragStartViewStart = this.viewStartFrac;
     this.dragStartViewEnd = this.viewEndFrac;
+    this.dragStartYRange = this.manualYRange ? [...this.manualYRange] : [...this.lastComputedYRange];
     this.canvas.style.cursor = 'grabbing';
   };
 
@@ -326,6 +370,14 @@ export class ScopeCanvas {
       }
       this.viewStartFrac = s;
       this.viewEndFrac = end;
+
+      // Vertical pan when dragging vertically (> 6 px threshold or already in manual Y mode)
+      const dyPx = py - this.dragStartY;
+      if (this.dragStartYRange && (this.manualYRange !== null || Math.abs(dyPx) > 6)) {
+        const [y0, y1] = this.dragStartYRange;
+        const yShift = (dyPx / plot.height) * (y1 - y0);
+        this.manualYRange = [y0 + yShift, y1 + yShift];
+      }
       this.render();
     }
   };
@@ -350,6 +402,9 @@ export class ScopeCanvas {
   };
 
   private computeYBounds(data: ScopeDataPayload, startIdx: number, endIdx: number): [number, number] {
+    if (this.manualYRange) {
+      return this.manualYRange;
+    }
     if (data.fixedYRange) {
       return data.fixedYRange;
     }
@@ -414,6 +469,25 @@ export class ScopeCanvas {
     return candidate;
   }
 
+  private hasSharpJump(series: Float64Array, startIdx: number, endIdx: number): boolean {
+    let min = Infinity;
+    let max = -Infinity;
+    let maxStep = 0;
+    const s = Math.max(0, startIdx);
+    const e = Math.min(series.length - 1, endIdx);
+    for (let i = s; i <= e; i++) {
+      const v = series[i];
+      if (v < min) min = v;
+      if (v > max) max = v;
+      if (i > s) {
+        const d = Math.abs(v - series[i - 1]);
+        if (d > maxStep) maxStep = d;
+      }
+    }
+    const span = max - min;
+    return span > 1e-6 && maxStep > span * 0.62;
+  }
+
   private drawTrace(
     series: Float64Array,
     startIdx: number,
@@ -449,11 +523,17 @@ export class ScopeCanvas {
 
     if (dec.mode === 'direct') {
       const visCount = dec.endIndex - dec.startIndex + 1;
-      const shouldInterp = useSinXInterp && !dashed && visCount >= 6 && visCount <= 1400;
+      const allowSinX =
+        useSinXInterp &&
+        !dashed &&
+        visCount >= 6 &&
+        visCount <= 1400 &&
+        (this.interpMode === 'sinx' ||
+          (this.interpMode === 'auto' && !this.hasSharpJump(series, dec.startIndex, dec.endIndex)));
       const subSteps = visCount <= 180 ? 8 : visCount <= 600 ? 4 : 3;
 
       ctx.beginPath();
-      if (shouldInterp) {
+      if (allowSinX) {
         let first = true;
         for (let i = dec.startIndex; i < dec.endIndex; i++) {
           for (let s = 0; s < subSteps; s++) {
@@ -557,6 +637,7 @@ export class ScopeCanvas {
     const startIdx = Math.floor(this.viewStartFrac * (totalPts - 1));
     const endIdx = Math.ceil(this.viewEndFrac * (totalPts - 1));
     const [yMin, yMax] = this.computeYBounds(data, startIdx, endIdx);
+    this.lastComputedYRange = [yMin, yMax];
     const ySpan = Math.max(1e-9, yMax - yMin);
 
     const visXMin = data.xMin + this.viewStartFrac * (data.xMax - data.xMin);

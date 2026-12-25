@@ -1,5 +1,5 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { ScopeCanvas, type CursorReadout } from '../canvas/ScopeCanvas';
+import { ScopeCanvas, type CursorReadout, type InterpMode } from '../canvas/ScopeCanvas';
 import { useI18n } from '../i18n/I18nContext';
 import type { DspResponse, FftConfig, TriggerConfig, TriggerMode, TriggerStatus } from '../types/signal';
 import { pickTimeAxisScale } from '../utils/format';
@@ -27,6 +27,7 @@ export const Viewport = React.forwardRef<ViewportHandle, ViewportProps>(
     const freqScopeRef = useRef<ScopeCanvas | null>(null);
 
     const [splitPct, setSplitPct] = useState(50);
+    const [interpMode, setInterpMode] = useState<InterpMode>('auto');
     const containerRef = useRef<HTMLDivElement>(null);
     const draggingSplit = useRef(false);
 
@@ -49,6 +50,10 @@ export const Viewport = React.forwardRef<ViewportHandle, ViewportProps>(
       timeScopeRef.current?.setCursorsEnabled(cursorsEnabled);
       freqScopeRef.current?.setCursorsEnabled(cursorsEnabled);
     }, [cursorsEnabled]);
+
+    useEffect(() => {
+      timeScopeRef.current?.setInterpMode(interpMode);
+    }, [interpMode]);
 
     useEffect(() => {
       const onMove = (e: PointerEvent) => {
@@ -197,6 +202,43 @@ export const Viewport = React.forwardRef<ViewportHandle, ViewportProps>(
                     )}
                   </>
                 )}
+
+                <span className="text-slate-700">|</span>
+
+                {/* Vertical Y-Axis Scale Controls */}
+                <button
+                  type="button"
+                  onClick={() => timeScopeRef.current?.zoomY(0.75)}
+                  title="Zoom Y In"
+                  className="px-1.5 py-0.5 rounded bg-[#0B0E14] border border-slate-700/80 text-slate-300 hover:border-cyan-500/50 hover:text-cyan-300"
+                >
+                  Y+
+                </button>
+                <button
+                  type="button"
+                  onClick={() => timeScopeRef.current?.zoomY(1.35)}
+                  title="Zoom Y Out"
+                  className="px-1.5 py-0.5 rounded bg-[#0B0E14] border border-slate-700/80 text-slate-300 hover:border-cyan-500/50 hover:text-cyan-300"
+                >
+                  Y-
+                </button>
+                <button
+                  type="button"
+                  onClick={() => timeScopeRef.current?.resetYZoom()}
+                  className="px-1.5 py-0.5 rounded bg-[#0B0E14] border border-slate-700/80 text-slate-300 hover:border-cyan-500/50 hover:text-cyan-300"
+                >
+                  {t('autoY')}
+                </button>
+
+                <select
+                  value={interpMode}
+                  onChange={(e) => setInterpMode(e.target.value as InterpMode)}
+                  className="bg-[#0B0E14] border border-slate-700/80 rounded px-1.5 py-0.5 text-[10px] text-cyan-300"
+                >
+                  <option value="auto">{t('interpAuto')}</option>
+                  <option value="sinx">{t('interpSinx')}</option>
+                  <option value="linear">{t('interpLinear')}</option>
+                </select>
               </div>
             </div>
 
