@@ -310,7 +310,32 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
               <button
                 key={m.id}
                 type="button"
-                onClick={() => update({ mode: m.id })}
+                onClick={() => {
+                  if (m.id === 'am' || m.id === 'fm') {
+                    // Auto-pick clean textbook oversampling ratio (10 pts/carrier, ~6-8 envelope lobes)
+                    // if current carrier/mod frequencies are out of a clean visual ratio for current fs
+                    const needCleanCarrier =
+                      cfg.carrierFreqHz > cfg.sampleRate * 0.2 ||
+                      cfg.carrierFreqHz < cfg.sampleRate * 0.03;
+                    const nextCarrier = needCleanCarrier
+                      ? Math.round(cfg.sampleRate * 0.08)
+                      : cfg.carrierFreqHz;
+                    const needCleanMod =
+                      cfg.modFreqHz > nextCarrier * 0.15 ||
+                      cfg.modFreqHz < cfg.sampleRate * 0.0008;
+                    const nextMod = needCleanMod
+                      ? Math.max(1, Math.round(cfg.sampleRate * 0.0025))
+                      : cfg.modFreqHz;
+                    update({
+                      mode: m.id,
+                      carrierFreqHz: nextCarrier,
+                      modFreqHz: nextMod,
+                      fmDeviationHz: Math.max(nextMod * 2, Math.round(cfg.sampleRate * 0.015)),
+                    });
+                  } else {
+                    update({ mode: m.id });
+                  }
+                }}
                 className={`py-1 px-1.5 rounded text-[11px] border transition-colors ${
                   cfg.mode === m.id
                     ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-300 font-medium'

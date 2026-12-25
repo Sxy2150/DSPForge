@@ -55,6 +55,40 @@ function formatAxisNum(val: number, unit: string): string {
   return val.toFixed(3);
 }
 
+function sincNorm(x: number): number {
+  const ax = Math.abs(x);
+  if (ax < 1e-12) return 1;
+  const px = Math.PI * x;
+  return Math.sin(px) / px;
+}
+
+/**
+ * Lanczos-3 (bandlimited Sin(x)/x) interpolation used by real digital oscilloscopes
+ * to accurately reconstruct continuous-time peaks of high-frequency carriers near Nyquist.
+ */
+function evalSinXOverX(series: Float64Array, tIdx: number): number {
+  const i0 = Math.floor(tIdx);
+  const frac = tIdx - i0;
+  if (Math.abs(frac) < 1e-6) {
+    return series[Math.max(0, Math.min(series.length - 1, i0))];
+  }
+  let acc = 0;
+  let wSum = 0;
+  const a = 3;
+  const last = series.length - 1;
+  for (let k = -a + 1; k <= a; k++) {
+    const idx = i0 + k;
+    const clamped = idx < 0 ? 0 : idx > last ? last : idx;
+    const dx = tIdx - idx;
+    if (Math.abs(dx) < a) {
+      const w = sincNorm(dx) * sincNorm(dx / a);
+      acc += series[clamped] * w;
+      wSum += w;
+    }
+  }
+  return wSum > 1e-9 ? acc / wSum : series[Math.max(0, Math.min(last, i0))];
+}
+
 export class ScopeCanvas {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
@@ -390,6 +424,7 @@ export class ScopeCanvas {
     color: string,
     lineWidth: number,
     dashed = false,
+    useSinXInterp = false,
   ): void {
     const ctx = this.ctx;
     const len = series.length;
@@ -410,31 +445,81 @@ export class ScopeCanvas {
     ctx.lineWidth = lineWidth;
     ctx.lineJoin = 'round';
     ctx.setLineDash(dashed ? [5, 4] : []);
-    ctx.beginPath();
 
     if (dec.mode === 'direct') {
-      for (let i = dec.startIndex; i <= dec.endIndex; i++) {
-        const x = mapX(i);
-        const y = mapY(series[i]);
-        if (i === dec.startIndex) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-    } else {
-      for (let b = 0; b < dec.buckets; b++) {
-        const x = plot.left + (b / Math.max(1, dec.buckets - 1)) * plot.width;
-        const yMinPx = mapY(dec.maxs[b]);
-        const yMaxPx = mapY(dec.mins[b]);
-        if (b === 0) {
-          ctx.moveTo(x, yMinPx);
-          ctx.lineTo(x, yMaxPx);
-        } else {
-          ctx.lineTo(x, yMinPx);
-          ctx.lineTo(x, yMaxPx);
+      const visCount = dec.endIndex - dec.startIndex + 1;
+      const shouldInterp = useSinXInterp && !dashed && visCount >= 6 && visCount <= 1400;
+      const subSteps = visCount <= 180 ? 8 : visCount <= 600 ? 4 : 3;
+
+      ctx.beginPath();
+      if (shouldInterp) {
+        let first = true;
+        for (let i = dec.startIndex; i < dec.endIndex; i++) {
+          for (let s = 0; s < subSteps; s++) {
+            const tIdx = i + s / subSteps;
+            const x = mapX(tIdx);
+            const y = mapY(evalSinXOverX(series, tIdx));
+            if (first) {
+              ctx.moveTo(x, y);
+              first = false;
+            } else {
+              ctx.lineTo(x, y);
+            }
+          }
+        }
+        ctx.lineTo(mapX(dec.endIndex), mapY(series[dec.endIndex]));
+      } else {
+        for (let i = dec.startIndex; i <= dec.endIndex; i++) {
+          const x = mapX(i);
+          const y = mapY(series[i]);
+          if (i === dec.startIndex) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
         }
       }
+      ctx.stroke();
+    } else {
+      // Digital Phosphor (DPO) smooth envelope fill + crisp outer contour for dense HF/AM signals
+      if (!dashed) {
+        ctx.save();
+        ctx.fillStyle = color;
+        ctx.globalAlpha = color.startsWith('rgba') ? 0.22 : 0.34;
+        ctx.beginPath();
+        for (let b = 0; b < dec.buckets; b++) {
+          const x = plot.left + (b / Math.max(1, dec.buckets - 1)) * plot.width;
+          const yTop = mapY(dec.maxs[b]);
+          if (b === 0) ctx.moveTo(x, yTop);
+          else ctx.lineTo(x, yTop);
+        }
+        for (let b = dec.buckets - 1; b >= 0; b--) {
+          const x = plot.left + (b / Math.max(1, dec.buckets - 1)) * plot.width;
+          const yBot = mapY(dec.mins[b]);
+          ctx.lineTo(x, yBot);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Draw crisp upper & lower envelope curves (eliminates moire sawtooth striping)
+      ctx.beginPath();
+      for (let b = 0; b < dec.buckets; b++) {
+        const x = plot.left + (b / Math.max(1, dec.buckets - 1)) * plot.width;
+        const yTop = mapY(dec.maxs[b]);
+        if (b === 0) ctx.moveTo(x, yTop);
+        else ctx.lineTo(x, yTop);
+      }
+      ctx.stroke();
+
+      ctx.beginPath();
+      for (let b = 0; b < dec.buckets; b++) {
+        const x = plot.left + (b / Math.max(1, dec.buckets - 1)) * plot.width;
+        const yBot = mapY(dec.mins[b]);
+        if (b === 0) ctx.moveTo(x, yBot);
+        else ctx.lineTo(x, yBot);
+      }
+      ctx.stroke();
     }
 
-    ctx.stroke();
     ctx.restore();
   }
 
@@ -557,6 +642,7 @@ export class ScopeCanvas {
 
     // Primary trace (Raw)
     const hasSecondary = Boolean(data.secondary && data.secondary.length > 1);
+    const isTime = data.domain === 'time';
     this.drawTrace(
       data.primary,
       startIdx,
@@ -566,11 +652,24 @@ export class ScopeCanvas {
       yMax,
       hasSecondary ? 'rgba(34, 211, 238, 0.42)' : '#22D3EE',
       hasSecondary ? 1.25 : 1.75,
+      false,
+      isTime,
     );
 
     // Secondary trace (Filtered)
     if (data.secondary && data.secondary.length > 1) {
-      this.drawTrace(data.secondary, startIdx, endIdx, plot, yMin, yMax, '#F59E0B', 1.85);
+      this.drawTrace(
+        data.secondary,
+        startIdx,
+        endIdx,
+        plot,
+        yMin,
+        yMax,
+        '#F59E0B',
+        1.85,
+        false,
+        isTime,
+      );
     }
 
     // Ideal filter magnitude response overlay (dashed emerald)
