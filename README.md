@@ -15,6 +15,16 @@ DSPForge combines a **100 MHz bench arbitrary function generator**, **60 FPS osc
 
 ---
 
+## Gallery
+
+| Standard AM Modulation (`8 kHz / 250 Hz / 75%`) | Wideband FM & Carson's Bandwidth (`β = 100`) |
+| :---: | :---: |
+| ![AM Modulation](./docs/assets/am-modulation.png) | ![FM Modulation](./docs/assets/fm-modulation.png) |
+| **Parametric Analog RLC Circuit + Live SVG Schematic** | **Custom SPICE Netlist MNA Solver (3rd-Order LC Pi)** |
+| ![Analog RLC Circuit](./docs/assets/analog-rlc.png) | ![SPICE MNA Solver](./docs/assets/spice-mna.png) |
+
+---
+
 ## What's New in `v0.2.0`
 
 - **Browser-Native SPICE Netlist Import & MNA Solver** — Paste or import `.cir / .sp / .net` linear SPICE circuits (LTspice / Multisim / KiCad compatible: `R`, `C`, `L`, `V`, `E` op-amp with `p/n/u/m/k/meg` suffixes). Runs **pre-factored LU Trapezoidal MNA transient filtering** and **exact Complex MNA AC response** at 60 FPS, with live node probing (`V(n1)`, `V(out)`, etc.) and 3 built-in templates (3rd-order RF LC Pi, Twin-T 50 Hz Notch, Active Op-Amp Sallen-Key).

@@ -10,6 +10,16 @@ DSPForge 把 **100 MHz 台式任意波形发生器**、**60FPS 高刷示波器**
 
 ---
 
+## 效果画廊
+
+| 标准 AM 调幅波（`8 kHz` 载波 / `250 Hz` 调制 / `75%` 深度） | 宽带 FM 调频与卡森带宽（`8 kHz` 载波 / `Δf = 5 kHz`） |
+| :---: | :---: |
+| ![AM 调幅波](./docs/assets/am-modulation.png) | ![FM 调频波](./docs/assets/fm-modulation.png) |
+| **模拟 RLC 谐振带通电路 + 实时 SVG 原理图** | **自定义 SPICE 网表 MNA 仿真（3 阶射频 LC π 型低通）** |
+| ![模拟 RLC 电路](./docs/assets/analog-rlc.png) | ![SPICE 网表仿真](./docs/assets/spice-mna.png) |
+
+---
+
 ## `v0.2.0` 重磅更新
 
 - **自定义电路导入（浏览器原生 SPICE 网表 + MNA 求解器）**：
