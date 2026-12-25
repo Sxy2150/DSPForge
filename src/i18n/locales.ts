@@ -19,6 +19,8 @@ export const LOCALES = {
     secFilter: 'Filter Designer',
     // Generator
     preset: 'Quick Presets',
+    presetCustom: 'Custom (Manual)',
+    resetCustom: 'Reset',
     outputOn: 'OUTPUT ON',
     outputOff: 'OUTPUT OFF',
     loadHighZ: 'High-Z',
@@ -185,6 +187,8 @@ export const LOCALES = {
     secFilter: '滤波器设计器',
     // Generator
     preset: '场景预设',
+    presetCustom: '自定义（手动配置）',
+    resetCustom: '重置',
     outputOn: '输出开启',
     outputOff: '输出关闭',
     loadHighZ: '高阻 Hi-Z',

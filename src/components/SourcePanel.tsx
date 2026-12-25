@@ -49,6 +49,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
   const { locale, t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [activePresetId, setActivePresetId] = useState<string>('noisy-dual');
 
   const formulaError = useMemo(
     () =>
@@ -64,8 +65,34 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
     const nyquist = Math.max(minFreq + 10, Math.floor(cfg.sampleRate * 0.48));
     const freqStep = Math.max(1, Math.round((nyquist - minFreq) / 400));
 
-    const update = (patch: Partial<GeneratorConfig>) =>
+    const update = (patch: Partial<GeneratorConfig>) => {
+      setActivePresetId('custom');
       props.onGeneratorChange({ ...cfg, ...patch });
+    };
+
+    const resetToCleanCustom = () => {
+      setActivePresetId('custom');
+      props.onGeneratorChange({
+        ...cfg,
+        outputEnabled: true,
+        mode: 'components',
+        components: [
+          {
+            id: `c${Date.now()}`,
+            enabled: true,
+            wave: 'sine',
+            freqHz: Math.min(nyquist, Math.max(minFreq, Math.round(cfg.sampleRate * 0.05))),
+            ampPeak: 1.0,
+            phaseDeg: 0,
+            duty: 0.5,
+          },
+        ],
+        noiseAmp: 0,
+        dcOffset: 0,
+        hum50Hz: false,
+        burstEnabled: false,
+      });
+    };
 
     const handleSampleRateChange = (nextFs: number) => {
       const scale = nextFs / Math.max(10, cfg.sampleRate);
@@ -208,18 +235,33 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
 
         {/* Presets */}
         <div>
-          <label className="block text-[11px] text-slate-400 mb-1">{t('preset')}</label>
+          <div className="flex items-center justify-between mb-1">
+            <label className="text-[11px] text-slate-400">{t('preset')}</label>
+            <button
+              type="button"
+              onClick={resetToCleanCustom}
+              className="text-[10px] font-mono text-slate-400 hover:text-cyan-300 transition-colors"
+            >
+              {t('resetCustom')}
+            </button>
+          </div>
           <select
-            defaultValue=""
+            value={activePresetId}
             onChange={(e) => {
-              const found = GENERATOR_PRESETS.find((p) => p.id === e.target.value);
-              if (found) props.onApplyPreset(found);
+              const val = e.target.value;
+              if (val === 'custom') {
+                resetToCleanCustom();
+                return;
+              }
+              const found = GENERATOR_PRESETS.find((p) => p.id === val);
+              if (found) {
+                setActivePresetId(found.id);
+                props.onApplyPreset(found);
+              }
             }}
             className="w-full bg-[#0B0E14] border border-slate-700/80 rounded px-2 py-1.5 text-xs text-slate-200"
           >
-            <option value="" disabled>
-              {locale === 'en' ? 'Select Bench / RF Preset...' : '选择高频 / 实验室预设...'}
-            </option>
+            <option value="custom">{t('presetCustom')}</option>
             {GENERATOR_PRESETS.map((p) => (
               <option key={p.id} value={p.id}>
                 {locale === 'en' ? p.labelEn : p.labelZh}
@@ -482,7 +524,7 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
             <div className="flex items-center justify-between">
               <label className="text-[11px] text-slate-300 font-medium">{t('formulaLabel')}</label>
               <select
-                defaultValue=""
+                value=""
                 onChange={(e) => {
                   if (e.target.value) update({ formulaExpr: e.target.value });
                 }}

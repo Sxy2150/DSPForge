@@ -301,7 +301,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
           {/* Template picker & file upload */}
           <div className="flex items-center gap-1.5">
             <select
-              defaultValue=""
+              value=""
               onChange={(e) => {
                 const tpl = SPICE_TEMPLATES.find((s) => s.id === e.target.value);
                 if (tpl) updateSpiceNetlist(tpl.netlist);
