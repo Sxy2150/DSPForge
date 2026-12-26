@@ -32,6 +32,7 @@ import type {
   TriggerStatus,
 } from './types/signal';
 import { DspWorkerClient } from './workers/dspClient';
+import { FrameUpdates } from './workers/frameUpdates';
 
 const DEFAULT_FFT: FftConfig = {
   size: 2048,
@@ -104,8 +105,7 @@ const Workbench: React.FC = () => {
 
   const viewportRef = useRef<ViewportHandle>(null);
   const workerRef = useRef<DspWorkerClient | null>(null);
-  const reqIdRef = useRef(0);
-  const lastMetricsUpdateRef = useRef(0);
+  const [frameUpdates] = useState(() => new FrameUpdates(sourceKind));
   const phaseTimeRef = useRef(0);
   const fftConfigRef = useRef(fftConfig);
   fftConfigRef.current = fftConfig;
@@ -126,6 +126,8 @@ const Workbench: React.FC = () => {
   // Initialize DSP Worker
   useEffect(() => {
     const client = new DspWorkerClient((res: DspResponse) => {
+      const update = frameUpdates.finishFrame(res.id, performance.now());
+      if (update === 'discard') return;
       viewportRef.current?.pushFrame(res, fftConfigRef.current);
       const failure = res.design?.family === 'spice' && res.design.error ? res.design : null;
       setSpiceFailure((previous) =>
@@ -134,9 +136,7 @@ const Workbench: React.FC = () => {
         previous?.sampleRate === failure?.sampleRate ? previous : failure,
       );
 
-      const now = performance.now();
-      if (now - lastMetricsUpdateRef.current > 90) {
-        lastMetricsUpdateRef.current = now;
+      if (update === 'frame-and-metrics') {
         setRawMetrics(res.rawMetrics);
         setFilteredMetrics(res.filteredMetrics);
         setTriggerStatus(res.triggerStatus);
@@ -148,7 +148,7 @@ const Workbench: React.FC = () => {
       client.dispose();
       workerRef.current = null;
     };
-  }, []);
+  }, [frameUpdates]);
 
   const effectiveTrigger = useMemo<TriggerConfig>(() => {
     if (
@@ -164,8 +164,10 @@ const Workbench: React.FC = () => {
   const submitSamples = useCallback(
     (samples: Float64Array, fs: number) => {
       if (!workerRef.current || samples.length < 2) return;
+      const id = frameUpdates.startFrame(sourceKind);
+      if (id === null) return;
       workerRef.current.submit({
-        id: ++reqIdRef.current,
+        id,
         samples,
         sampleRate: fs,
         fft: fftConfig,
@@ -173,7 +175,7 @@ const Workbench: React.FC = () => {
         trigger: effectiveTrigger,
       });
     },
-    [fftConfig, filterConfig, effectiveTrigger],
+    [sourceKind, frameUpdates, fftConfig, filterConfig, effectiveTrigger],
   );
 
   // Generator animation / parameter refresh loop
@@ -366,6 +368,7 @@ const Workbench: React.FC = () => {
       <TopBar
         sourceKind={sourceKind}
         onSourceChange={(kind) => {
+          frameUpdates.selectSource(kind);
           setSourceKind(kind);
           viewportRef.current?.resetZoom();
         }}
