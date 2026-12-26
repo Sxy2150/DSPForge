@@ -1,4 +1,4 @@
-import type { CodegenLanguage, FilterDesignResult } from '../types/signal';
+import type { CodegenLanguage, FilterDesignResult, SosSection } from '../types/signal';
 
 export interface GeneratedCode {
   language: CodegenLanguage;
@@ -6,9 +6,14 @@ export interface GeneratedCode {
   code: string;
 }
 
-function fmt(val: number, digits = 8): string {
-  const clean = Math.abs(val) < 1e-15 ? 0 : val;
-  return clean.toFixed(digits);
+function fmt(val: number): string {
+  return val === 0 ? '0.0' : val.toExponential(16);
+}
+
+function losesStabilityInFloat32(section: SosSection): boolean {
+  const a1 = Math.fround(section.a1);
+  const a2 = Math.fround(section.a2);
+  return Math.abs(a2) >= 1 || 1 + a1 + a2 <= 0 || 1 - a1 + a2 <= 0;
 }
 
 function filterTitle(design: FilterDesignResult): string {
@@ -97,7 +102,7 @@ function generatePureC(design: NonSpiceDesign): GeneratedCode {
 #include <stddef.h>
 #include <string.h>
 
-#define DSPFORGE_SAMPLE_RATE ${Math.round(design.sampleRate)}
+#define DSPFORGE_SAMPLE_RATE ${design.sampleRate}
 #define DSPFORGE_NUM_TAPS ${design.taps.length}
 
 static const float dspforge_fir_taps[DSPFORGE_NUM_TAPS] = {
@@ -131,10 +136,13 @@ static inline float dspforge_filter_step(dspforge_fir_t *f, float x) {
     return { language: 'c', filename: 'dspforge_fir_filter.h', code };
   }
 
+  const useDouble = design.sections.some(losesStabilityInFloat32);
+  const real = useDouble ? 'double' : 'float';
+  const literal = (value: number) => fmt(value) + (useDouble ? '' : 'f');
   const sosRows = design.sections
     .map(
       (s, i) =>
-        `    /* Stage ${i + 1} */ { ${fmt(s.b0)}f, ${fmt(s.b1)}f, ${fmt(s.b2)}f, ${fmt(s.a1)}f, ${fmt(s.a2)}f }`,
+        `    /* Stage ${i + 1} */ { ${literal(s.b0)}, ${literal(s.b1)}, ${literal(s.b2)}, ${literal(s.a1)}, ${literal(s.a2)} }`,
     )
     .join(',\n');
 
@@ -149,11 +157,11 @@ static inline float dspforge_filter_step(dspforge_fir_t *f, float x) {
 
 #include <string.h>
 
-#define DSPFORGE_SAMPLE_RATE ${Math.round(design.sampleRate)}
+#define DSPFORGE_SAMPLE_RATE ${design.sampleRate}
 #define DSPFORGE_NUM_STAGES ${design.sections.length}
 
 typedef struct {
-    float b0, b1, b2, a1, a2;
+    ${real} b0, b1, b2, a1, a2;
 } dspforge_sos_t;
 
 static const dspforge_sos_t dspforge_iir_sos[DSPFORGE_NUM_STAGES] = {
@@ -161,8 +169,8 @@ ${sosRows}
 };
 
 typedef struct {
-    float z1[DSPFORGE_NUM_STAGES];
-    float z2[DSPFORGE_NUM_STAGES];
+    ${real} z1[DSPFORGE_NUM_STAGES];
+    ${real} z2[DSPFORGE_NUM_STAGES];
 } dspforge_iir_t;
 
 static inline void dspforge_filter_init(dspforge_iir_t *f) {
@@ -170,15 +178,15 @@ static inline void dspforge_filter_init(dspforge_iir_t *f) {
 }
 
 static inline float dspforge_filter_step(dspforge_iir_t *f, float x) {
-    float y = x;
+    ${real} y = x;
     for (int s = 0; s < DSPFORGE_NUM_STAGES; s++) {
         const dspforge_sos_t *c = &dspforge_iir_sos[s];
-        float out = c->b0 * y + f->z1[s];
+        ${real} out = c->b0 * y + f->z1[s];
         f->z1[s] = c->b1 * y - c->a1 * out + f->z2[s];
         f->z2[s] = c->b2 * y - c->a2 * out;
         y = out;
     }
-    return y;
+    return (float)y;
 }
 
 #endif /* DSPFORGE_IIR_FILTER_H */
@@ -205,16 +213,23 @@ function generateCmsis(design: NonSpiceDesign): GeneratedCode {
  */
 #include "arm_math.h"
 
-#define DSPFORGE_SAMPLE_RATE ${Math.round(design.sampleRate)}
+#define DSPFORGE_SAMPLE_RATE ${design.sampleRate}
 #define DSPFORGE_NUM_TAPS    ${design.taps.length}
 #define DSPFORGE_BLOCK_SIZE  64
+#if defined(ARM_MATH_MVEF) && !defined(ARM_MATH_AUTOVECTORIZE)
+#define DSPFORGE_COEFF_COUNT ((DSPFORGE_NUM_TAPS + 3) / 4 * 4)
+#define DSPFORGE_SCRATCH_SIZE DSPFORGE_BLOCK_SIZE
+#else
+#define DSPFORGE_COEFF_COUNT DSPFORGE_NUM_TAPS
+#define DSPFORGE_SCRATCH_SIZE 0
+#endif
 
 /* Coefficients stored in time-reversed order as required by CMSIS-DSP */
-static const float32_t dspforge_fir_coeffs[DSPFORGE_NUM_TAPS] = {
+static const float32_t dspforge_fir_coeffs[DSPFORGE_COEFF_COUNT] = {
 ${tapsStr}
 };
 
-static float32_t dspforge_fir_state[DSPFORGE_NUM_TAPS + DSPFORGE_BLOCK_SIZE - 1];
+static float32_t dspforge_fir_state[DSPFORGE_NUM_TAPS + DSPFORGE_BLOCK_SIZE - 1 + DSPFORGE_SCRATCH_SIZE];
 static arm_fir_instance_f32 dspforge_fir_inst;
 
 void dspforge_cmsis_init(void) {
@@ -223,14 +238,30 @@ void dspforge_cmsis_init(void) {
                      dspforge_fir_state, DSPFORGE_BLOCK_SIZE);
 }
 
-void dspforge_cmsis_process(const float32_t *src, float32_t *dst, uint32_t blockSize) {
-    arm_fir_f32(&dspforge_fir_inst, (float32_t *)src, dst, blockSize);
+/* Returns -1 for a partial Helium block without altering the filter state. */
+int dspforge_cmsis_process(const float32_t *src, float32_t *dst, uint32_t blockSize) {
+#if defined(ARM_MATH_MVEF) && !defined(ARM_MATH_AUTOVECTORIZE)
+    if (blockSize % DSPFORGE_BLOCK_SIZE != 0) {
+        return -1;
+    }
+#endif
+    while (blockSize > 0) {
+        uint32_t count = blockSize < DSPFORGE_BLOCK_SIZE ? blockSize : DSPFORGE_BLOCK_SIZE;
+        arm_fir_f32(&dspforge_fir_inst, src, dst, count);
+        src += count;
+        dst += count;
+        blockSize -= count;
+    }
+    return 0;
 }
 `;
     return { language: 'cmsis', filename: 'dspforge_cmsis_fir.c', code };
   }
 
   // CMSIS-DSP arm_biquad_cascade_df2T_f32 packs {b0, b1, b2, -a1, -a2} per stage!
+  const stabilityNote = design.sections.some(losesStabilityInFloat32)
+    ? ' * WARNING: float32 pole rounding loses stability. Use the standalone C99 export for this design.\n'
+    : '';
   const coeffsRows = design.sections
     .map(
       (s, i) =>
@@ -244,10 +275,10 @@ void dspforge_cmsis_process(const float32_t *src, float32_t *dst, uint32_t block
  * Order: ${design.order} (${design.sections.length} stages)
  * Sample Rate: ${design.sampleRate} Hz | Cutoff: ${cutoffs}
  * NOTE: a1 and a2 are NEGATED per CMSIS-DSP convention: {b0, b1, b2, -a1, -a2}
- */
+${stabilityNote} */
 #include "arm_math.h"
 
-#define DSPFORGE_SAMPLE_RATE ${Math.round(design.sampleRate)}
+#define DSPFORGE_SAMPLE_RATE ${design.sampleRate}
 #define DSPFORGE_NUM_STAGES  ${design.sections.length}
 
 static const float32_t dspforge_biquad_coeffs[5 * DSPFORGE_NUM_STAGES] = {
@@ -276,7 +307,7 @@ function generatePython(design: NonSpiceDesign): GeneratedCode {
 
   if (design.family === 'fir') {
     const tapsStr = chunkList(
-      Array.from(design.taps, (v) => fmt(v, 10)),
+      Array.from(design.taps, fmt),
       4,
       '    ',
     );
@@ -311,7 +342,7 @@ if __name__ == "__main__":
   const sosRows = design.sections
     .map(
       (s) =>
-        `    [${fmt(s.b0, 10)}, ${fmt(s.b1, 10)}, ${fmt(s.b2, 10)}, 1.0, ${fmt(s.a1, 10)}, ${fmt(s.a2, 10)}]`,
+        `    [${fmt(s.b0)}, ${fmt(s.b1)}, ${fmt(s.b2)}, 1.0, ${fmt(s.a1)}, ${fmt(s.a2)}]`,
     )
     .join(',\n');
 
@@ -348,7 +379,7 @@ function generateMatlab(design: NonSpiceDesign): GeneratedCode {
 
   if (design.family === 'fir') {
     const tapsStr = chunkList(
-      Array.from(design.taps, (v) => fmt(v, 10)),
+      Array.from(design.taps, fmt),
       4,
       '    ',
     );
@@ -378,7 +409,7 @@ title('FIR ${design.mode.toUpperCase()} (${design.taps.length} taps)');
   const sosRows = design.sections
     .map(
       (s) =>
-        `    ${fmt(s.b0, 10)}, ${fmt(s.b1, 10)}, ${fmt(s.b2, 10)}, 1.0, ${fmt(s.a1, 10)}, ${fmt(s.a2, 10)}`,
+        `    ${fmt(s.b0)}, ${fmt(s.b1)}, ${fmt(s.b2)}, 1.0, ${fmt(s.a1)}, ${fmt(s.a2)}`,
     )
     .join(';\n');
 

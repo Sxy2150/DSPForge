@@ -4,8 +4,9 @@ import { processFrame } from '../../src/dsp/pipeline';
 import { generateFilterCode } from '../../src/dsp/codegen';
 import { designFir } from '../../src/dsp/fir';
 import { designButterworthSos } from '../../src/dsp/iir';
-import { suggestAnalogParams } from '../../src/dsp/analog';
+import { designAnalogCircuit, suggestAnalogParams } from '../../src/dsp/analog';
 import { SPICE_TEMPLATES } from '../../src/dsp/spice';
+import type { DspRequest } from '../../src/types/signal';
 
 describe('Signal metrics & DSP pipeline', () => {
   it('computes accurate DC, Vpp, and RMS on sine + DC offset', () => {
@@ -51,7 +52,7 @@ describe('Signal metrics & DSP pipeline', () => {
     expect(bypassed.design).toBeNull();
     expect(bypassed.rawPeaks.length).toBeGreaterThanOrEqual(2);
 
-    const active = processFrame({
+    const activeRequest: DspRequest = {
       id: 2,
       samples,
       sampleRate: fs,
@@ -67,10 +68,26 @@ describe('Signal metrics & DSP pipeline', () => {
         analog: suggestAnalogParams('rc-lp', fs),
         spice: { netlist: SPICE_TEMPLATES[0].netlist, inputNode: 'in', outputNode: 'out' },
       },
-    });
+    };
+    const active = processFrame(activeRequest);
     expect(active.filteredSamples).not.toBeNull();
     expect(active.filterResponseDb?.length).toBe(active.freqs.length);
     expect(active.design?.family).toBe('iir');
+
+    const invalid = processFrame({
+      ...activeRequest,
+      filter: {
+        ...activeRequest.filter,
+        family: 'spice',
+        spice: {
+          ...activeRequest.filter.spice,
+          netlist: 'Vin in 0 AC 1\nE1 out 0 in 0 1\nE2 out 0 in 0 2',
+        },
+      },
+    });
+    expect(invalid.rawSamples).toBe(samples);
+    expect(invalid.filteredSamples).toBeNull();
+    expect(invalid.design).toMatchObject({ error: 'SPICE circuit has no unique transient solution.' });
     expect(active.filteredMetrics).not.toBeNull();
   });
 });
@@ -110,16 +127,30 @@ describe('Filter production code generator', () => {
     const cmsisIir = generateFilterCode(iirDesign, 'cmsis');
     expect(cmsisIir.code).toContain('arm_biquad_cascade_df2T_f32');
     // CMSIS-DSP requires {b0, b1, b2, -a1, -a2}
-    const negatedA1 = (-iirDesign.sections[0].a1).toFixed(8);
+    const negatedA1 = (-iirDesign.sections[0].a1).toExponential(16);
     expect(cmsisIir.code).toContain(negatedA1);
 
     const cmsisFir = generateFilterCode(firDesign, 'cmsis');
     expect(cmsisFir.code).toContain('arm_fir_f32');
-    // CMSIS-DSP FIR stores coefficients in time-reversed order
-    const firstTap = firDesign.taps[0].toFixed(8);
-    const lastTap = firDesign.taps[firDesign.taps.length - 1].toFixed(8);
-    expect(cmsisFir.code).toContain(firstTap);
-    expect(cmsisFir.code).toContain(lastTap);
+    const initializer = cmsisFir.code.match(/dspforge_fir_coeffs\[.*?\] = \{([^}]+)\}/)?.[1];
+    const taps = initializer?.trim().split(/,\s*/).map((literal) => Number(literal.slice(0, -1)));
+    expect(taps).toEqual(Array.from(firDesign.taps).reverse());
+    expect(cmsisFir.code).toContain('blockSize < DSPFORGE_BLOCK_SIZE ? blockSize : DSPFORGE_BLOCK_SIZE');
+    expect(cmsisFir.code).toContain('arm_fir_f32(&dspforge_fir_inst, src, dst, count)');
+    expect(cmsisFir.code).toContain('DSPFORGE_SCRATCH_SIZE');
+  });
+
+  it('preserves tiny nonzero RC coefficients in C and CMSIS exports', () => {
+    const fs = 100_000_000;
+    const params = { ...suggestAnalogParams('rc-lp', fs), rOhm: 1_000_000, cFarad: 1e-6 };
+    const design = designAnalogCircuit(params, fs);
+    const value = design.sections[0].b0.toExponential(16);
+    const standalone = generateFilterCode(design, 'c').code;
+    expect(standalone).toContain(`${value},`);
+    expect(standalone).toContain('double z1');
+    const cmsis = generateFilterCode(design, 'cmsis').code;
+    expect(cmsis).toContain(`${value}f`);
+    expect(cmsis).toContain('float32 pole rounding loses stability');
   });
 
   it('generates runnable Python and MATLAB snippets', () => {

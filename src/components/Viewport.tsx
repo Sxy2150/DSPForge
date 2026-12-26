@@ -78,7 +78,7 @@ export const Viewport = React.forwardRef<ViewportHandle, ViewportProps>(
       pushFrame(res: DspResponse, fftConfig: FftConfig) {
         const durationSec =
           res.rawSamples.length > 1
-            ? (res.rawSamples.length - 1) / Math.max(1, res.sampleRate)
+            ? (res.rawSamples.length - 1) / res.sampleRate
             : 1e-3;
         const timeScale = pickTimeAxisScale(durationSec);
 

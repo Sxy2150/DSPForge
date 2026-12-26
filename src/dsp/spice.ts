@@ -172,7 +172,25 @@ export function parseSpiceNetlist(netlist: string): ParsedSpiceCircuit {
       }
       const n1 = normalizeNode(tokens[1]);
       const n2 = normalizeNode(tokens[2]);
-      elements.push({ kind: 'V', name, n1, n2, value: 1 });
+      let dc = 0;
+      let index = 3;
+      if (tokens[index]?.toLowerCase() === 'dc') {
+        if (index + 1 >= tokens.length) throw new Error(`Line ${lineIdx + 1}: Missing DC voltage.`);
+        dc = parseSpiceValue(tokens[index + 1]);
+        index += 2;
+      } else if (tokens[index] && /^[+-.\d]/.test(tokens[index])) {
+        dc = parseSpiceValue(tokens[index++]);
+      }
+      if (tokens[index]?.toLowerCase() === 'ac') {
+        // AC is a normalized, single-input transfer sweep. Syntax is validated here.
+        if (tokens[index + 1]) parseSpiceValue(tokens[index + 1]);
+        if (tokens[index + 2]) parseSpiceValue(tokens[index + 2]);
+        index = Math.min(index + 3, tokens.length);
+      }
+      if (index !== tokens.length) {
+        throw new Error(`Line ${lineIdx + 1}: ${name} supports DC and AC voltage specifications.`);
+      }
+      elements.push({ kind: 'V', name, n1, n2, value: dc });
       if (n1 !== '0') nodeSet.add(n1);
       if (n2 !== '0') nodeSet.add(n2);
       counts.v++;
@@ -207,11 +225,11 @@ export function parseSpiceNetlist(netlist: string): ParsedSpiceCircuit {
     throw new Error('Circuit exceeds 48-node real-time browser solver limit.');
   }
 
-  // Infer input node from first V source, or 'in', or first node
+  // Prefer the conventional signal input when a bias source appears first.
   const vSource = elements.find((e) => e.kind === 'V');
   const defaultInputNode =
-    (vSource && vSource.n1 !== '0' ? vSource.n1 : null) ??
-    (nodeSet.has('in') ? 'in' : nodes[0]);
+    (nodeSet.has('in') ? 'in' : null) ??
+    (vSource && vSource.n1 !== '0' ? vSource.n1 : nodes[0]);
 
   const defaultOutputNode =
     (probeOutput && nodeSet.has(probeOutput) ? probeOutput : null) ??
@@ -393,9 +411,37 @@ function buildNodeMap(circuit: ParsedSpiceCircuit): Map<string, number> {
   return map;
 }
 
-/**
- * Evaluates exact AC small-signal transfer function |H(j*2*pi*f)| in dB via Complex MNA.
- */
+function voltageSources(circuit: ParsedSpiceCircuit, input: string) {
+  const sources = circuit.elements.filter((el) => el.kind === 'V');
+  const drivenIndex = sources.findIndex((el) => el.n1 === input);
+  if (drivenIndex >= 0) return { sources, drivenIndex };
+  sources.push({ kind: 'V', name: 'Vin', n1: input, n2: '0', value: 0 });
+  return { sources, drivenIndex: sources.length - 1 };
+}
+
+function stampVoltageSources(
+  matrix: Float64Array,
+  dimension: number,
+  start: number,
+  nodes: Map<string, number>,
+  sources: SpiceElement[],
+): void {
+  for (let k = 0; k < sources.length; k++) {
+    const branch = start + k;
+    const positive = nodes.get(sources[k].n1);
+    const negative = nodes.get(sources[k].n2);
+    if (positive !== undefined) {
+      matrix[positive * dimension + branch] += 1;
+      matrix[branch * dimension + positive] += 1;
+    }
+    if (negative !== undefined) {
+      matrix[negative * dimension + branch] -= 1;
+      matrix[branch * dimension + negative] -= 1;
+    }
+  }
+}
+
+/** Evaluates the selected input-to-output transfer at every requested frequency. */
 export function spiceFrequencyResponseDb(
   circuit: ParsedSpiceCircuit,
   freqs: Float64Array,
@@ -404,16 +450,15 @@ export function spiceFrequencyResponseDb(
 ): Float64Array {
   const out = new Float64Array(freqs.length);
   const nodeMap = buildNodeMap(circuit);
-  const inIdx = nodeMap.get(inputNode ?? circuit.defaultInputNode) ?? 0;
+  const input = inputNode ?? circuit.defaultInputNode;
   const outIdx = nodeMap.get(outputNode ?? circuit.defaultOutputNode) ?? 0;
+  const { sources, drivenIndex } = voltageSources(circuit, input);
 
   const numNodes = circuit.nodes.length;
   const inductors = circuit.elements.filter((e) => e.kind === 'L');
   const vcvsList = circuit.elements.filter((e) => e.kind === 'E');
 
-  // Unknowns: [node voltages (numNodes), Vin branch (1), L branches, E branches]
-  const vinBr = numNodes;
-  const lBrStart = vinBr + 1;
+  const lBrStart = numNodes + sources.length;
   const eBrStart = lBrStart + inductors.length;
   const dim = eBrStart + vcvsList.length;
 
@@ -421,9 +466,6 @@ export function spiceFrequencyResponseDb(
   const aIm = new Float64Array(dim * dim);
   const bRe = new Float64Array(dim);
   const bIm = new Float64Array(dim);
-
-  // Sample up to 513 frequencies directly and linearly interpolate if freqs is huge
-  const stride = freqs.length > 513 ? Math.ceil(freqs.length / 513) : 1;
 
   const evalAtFreq = (freqHz: number): number => {
     aRe.fill(0);
@@ -462,10 +504,8 @@ export function spiceFrequencyResponseDb(
       }
     }
 
-    // Input voltage source: V(inIdx) = 1 + 0j
-    aRe[inIdx * dim + vinBr] += 1;
-    aRe[vinBr * dim + inIdx] += 1;
-    bRe[vinBr] = 1;
+    stampVoltageSources(aRe, dim, numNodes, nodeMap, sources);
+    bRe[numNodes + drivenIndex] = 1;
 
     // Inductor branch stamps: V(n1) - V(n2) - (Rs + j*w*L)*I_L = 0
     for (let k = 0; k < inductors.length; k++) {
@@ -506,35 +546,13 @@ export function spiceFrequencyResponseDb(
     }
 
     const sol = solveComplexLinear(dim, aRe, aIm, bRe, bIm);
-    if (!sol) return DB_FLOOR;
+    if (!sol) throw new Error(`SPICE circuit has no unique AC solution at ${freqHz} Hz.`);
     const mag = Math.hypot(sol.re[outIdx], sol.im[outIdx]);
     return Math.max(DB_FLOOR, 20 * Math.log10(Math.max(mag, 1e-12)));
   };
 
-  if (stride === 1) {
-    for (let i = 0; i < freqs.length; i++) {
-      out[i] = evalAtFreq(freqs[i]);
-    }
-  } else {
-    let prevIdx = 0;
-    let prevVal = evalAtFreq(freqs[0]);
-    out[0] = prevVal;
-    for (let i = stride; i < freqs.length; i += stride) {
-      const val = evalAtFreq(freqs[i]);
-      for (let j = prevIdx + 1; j <= i; j++) {
-        const t = (j - prevIdx) / (i - prevIdx);
-        out[j] = prevVal + t * (val - prevVal);
-      }
-      prevIdx = i;
-      prevVal = val;
-    }
-    if (prevIdx < freqs.length - 1) {
-      const lastVal = evalAtFreq(freqs[freqs.length - 1]);
-      for (let j = prevIdx + 1; j < freqs.length; j++) {
-        const t = (j - prevIdx) / (freqs.length - 1 - prevIdx);
-        out[j] = prevVal + t * (lastVal - prevVal);
-      }
-    }
+  for (let i = 0; i < freqs.length; i++) {
+    out[i] = evalAtFreq(freqs[i]);
   }
 
   return out;
@@ -555,10 +573,11 @@ export function applySpiceCircuit(
   const out = new Float64Array(nSamples);
   if (nSamples === 0) return out;
 
-  const h = 1 / Math.max(10, sampleRate);
+  const h = 1 / sampleRate;
   const nodeMap = buildNodeMap(circuit);
-  const inIdx = nodeMap.get(inputNode ?? circuit.defaultInputNode) ?? 0;
+  const input = inputNode ?? circuit.defaultInputNode;
   const outIdx = nodeMap.get(outputNode ?? circuit.defaultOutputNode) ?? 0;
+  const { sources, drivenIndex } = voltageSources(circuit, input);
 
   const numNodes = circuit.nodes.length;
   const caps = circuit.elements
@@ -583,8 +602,7 @@ export function applySpiceCircuit(
 
   const vcvsList = circuit.elements.filter((e) => e.kind === 'E');
 
-  const vinBr = numNodes;
-  const lBrStart = vinBr + 1;
+  const lBrStart = numNodes + sources.length;
   const eBrStart = lBrStart + inductors.length;
   const dim = eBrStart + vcvsList.length;
 
@@ -619,9 +637,7 @@ export function applySpiceCircuit(
     }
   }
 
-  // Input source branch
-  A[inIdx * dim + vinBr] += 1;
-  A[vinBr * dim + inIdx] += 1;
+  stampVoltageSources(A, dim, numNodes, nodeMap, sources);
 
   // Inductor branches
   for (let k = 0; k < inductors.length; k++) {
@@ -660,15 +676,19 @@ export function applySpiceCircuit(
 
   const fact = luFactorize(dim, A);
   if (!fact) {
-    return out;
+    throw new Error('SPICE circuit has no unique transient solution.');
   }
 
   const rhs = new Float64Array(dim);
   const sol = new Float64Array(dim);
 
+  const dcRhs = new Float64Array(dim);
+  for (let k = 0; k < sources.length; k++) {
+    dcRhs[numNodes + k] = sources[k].value;
+  }
   for (let n = 0; n < nSamples; n++) {
-    rhs.fill(0);
-    rhs[vinBr] = samples[n];
+    rhs.set(dcRhs);
+    rhs[numNodes + drivenIndex] += samples[n];
 
     // Capacitor history currents
     for (let k = 0; k < caps.length; k++) {

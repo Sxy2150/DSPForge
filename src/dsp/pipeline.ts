@@ -7,6 +7,9 @@ import { computeMetrics } from './metrics';
 import { applySpiceCircuit, parseSpiceNetlist, spiceFrequencyResponseDb } from './spice';
 import { alignWithTrigger } from './trigger';
 
+// The frequency grid and circuit stay fixed while live sample frames change.
+let lastSpiceResponse: { key: string; values: Float64Array } | undefined;
+
 export function designActiveFilter(
   filter: DspRequest['filter'],
   sampleRate: number,
@@ -86,7 +89,7 @@ export function processFrame(req: DspRequest): DspResponse {
   });
   const rawMetrics = computeMetrics(samples, rawSpec.peaks, rawSpec.magLinear);
 
-  if (!filter.enabled) {
+  const unfilteredResponse = (design: FilterDesignResult | null): DspResponse => {
     const aligned = trigger
       ? alignWithTrigger(samples, null, trigger, sampleRate, rawMetrics.dominantFreqHz)
       : null;
@@ -107,55 +110,34 @@ export function processFrame(req: DspRequest): DspResponse {
       filteredPeaks: null,
       rawMetrics,
       filteredMetrics: null,
-      design: null,
+      design,
       computeMs: t1 - t0,
     };
-  }
+  };
+  if (!filter.enabled) return unfilteredResponse(null);
 
   const design = designActiveFilter(filter, sampleRate);
   let filteredSamples: Float64Array;
   let filterResponseDb: Float64Array;
 
   if (design.family === 'spice') {
-    if (design.error) {
-      const aligned = trigger
-        ? alignWithTrigger(samples, null, trigger, sampleRate, rawMetrics.dominantFreqHz)
-        : null;
-      const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      return {
-        id,
-        sampleRate,
-        rawSamples: aligned ? aligned.rawAligned : samples,
-        filteredSamples: null,
-        triggerStatus: aligned ? aligned.status : null,
-        freqs: rawSpec.freqs,
-        rawMagDb: rawSpec.magDb,
-        rawMagLinear: rawSpec.magLinear,
-        filteredMagDb: null,
-        filteredMagLinear: null,
-        filterResponseDb: null,
-        rawPeaks: rawSpec.peaks,
-        filteredPeaks: null,
-        rawMetrics,
-        filteredMetrics: null,
-        design,
-        computeMs: t1 - t0,
-      };
+    if (design.error) return unfilteredResponse(design);
+    const { netlist, inputNode, outputNode } = design;
+    const key = JSON.stringify([netlist, inputNode, outputNode, sampleRate, rawSpec.fftSize]);
+    try {
+      const parsed = parseSpiceNetlist(netlist);
+      filteredSamples = applySpiceCircuit(parsed, samples, sampleRate, inputNode, outputNode);
+      if (lastSpiceResponse?.key !== key) {
+        lastSpiceResponse = {
+          key,
+          values: spiceFrequencyResponseDb(parsed, rawSpec.freqs, inputNode, outputNode),
+        };
+      }
+      filterResponseDb = lastSpiceResponse.values.slice();
+    } catch (err) {
+      const error = err instanceof Error ? err.message : 'SPICE simulation failed.';
+      return unfilteredResponse({ ...design, error });
     }
-    const parsed = parseSpiceNetlist(design.netlist);
-    filteredSamples = applySpiceCircuit(
-      parsed,
-      samples,
-      sampleRate,
-      design.inputNode,
-      design.outputNode,
-    );
-    filterResponseDb = spiceFrequencyResponseDb(
-      parsed,
-      rawSpec.freqs,
-      design.inputNode,
-      design.outputNode,
-    );
   } else if (design.family === 'fir') {
     filteredSamples = applyFir(samples, design.taps);
     filterResponseDb = firFrequencyResponseDb(design.taps, rawSpec.freqs, sampleRate);

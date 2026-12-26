@@ -80,7 +80,7 @@ function solveComplexQuadratic(b: Complex, c: number): [Complex, Complex] {
  * using frequency-prewarped bilinear transform directly on analog prototype poles.
  */
 export function designButterworthSos(input: IirDesignInput): IirDesignResult {
-  const sampleRate = Math.max(10, input.sampleRate);
+  const { sampleRate } = input;
   const order = Math.max(1, Math.min(8, Math.round(input.order)));
   const { lowHz, highHz } = clampCutoffs(input.mode, input.cutoffLowHz, input.cutoffHighHz, sampleRate);
 

@@ -744,12 +744,11 @@ export const SourcePanel: React.FC<SourcePanelProps> = (props) => {
                 {t('sampleRate')} (Hz)
                 {props.parsedFile.inferredSampleRate ? ` · ${t('inferredFs')}` : ''}
               </label>
-              <input
-                type="number"
-                min={10}
+              <NumericInput
+                min={Number.MIN_VALUE}
                 max={200_000_000}
                 value={props.fileSampleRate}
-                onChange={(e) => props.onFileSampleRateChange(Math.max(10, Number(e.target.value)))}
+                onCommit={props.onFileSampleRateChange}
                 className="w-full bg-[#101520] border border-slate-700 rounded px-2 py-1 text-xs font-mono text-slate-200"
               />
             </div>

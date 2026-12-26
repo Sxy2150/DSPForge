@@ -41,7 +41,7 @@ function sinc(x: number): number {
 }
 
 export function designFir(input: FirDesignInput): FirDesignResult {
-  const sampleRate = Math.max(10, input.sampleRate);
+  const { sampleRate } = input;
   let order = Math.max(4, Math.min(255, Math.round(input.order)));
 
   // Highpass and bandstop require even order (odd tap count, Type I linear-phase FIR)

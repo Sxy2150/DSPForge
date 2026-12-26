@@ -20,7 +20,7 @@ export function formatSampleRate(fs: number): string {
     const k = fs / 1_000;
     return `${Number.isInteger(k) ? k : k.toFixed(2)} kHz`;
   }
-  return `${Math.round(fs)} Hz`;
+  return `${Number(fs.toPrecision(5))} Hz`;
 }
 
 export function pickTimeAxisScale(durationSec: number): { unit: string; factor: number } {

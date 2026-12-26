@@ -27,7 +27,7 @@ interface AnalogTransferPoly {
  * lands precisely on f0 in the digital domain without bilinear warping shift.
  */
 function bilinearToSos(poly: AnalogTransferPoly, sampleRate: number): SosSection {
-  const fs = Math.max(10, sampleRate);
+  const fs = sampleRate;
   let c = 2 * fs;
   if (poly.fcHz > 0 && poly.fcHz < fs * 0.495) {
     const tanVal = Math.tan((Math.PI * poly.fcHz) / fs);
@@ -232,7 +232,7 @@ export function suggestAnalogParams(
   topology: AnalogTopology,
   sampleRate: number,
 ): AnalogCircuitParams {
-  const targetHz = Math.max(20, sampleRate * 0.1);
+  const targetHz = sampleRate * 0.1;
   const omega = 2 * Math.PI * targetHz;
 
   // Choose realistic resistor scale (lower R at MHz to keep C/L physically realistic)

@@ -90,7 +90,7 @@ export function findSpectrumPeaks(
   maxPeaks = 3,
 ): SpectrumPeak[] {
   const bins = magLinear.length;
-  if (bins < 3) return [];
+  if (bins < 3 || maxPeaks <= 0) return [];
 
   let maxMag = 0;
   for (let i = 1; i < bins; i++) {
@@ -101,15 +101,27 @@ export function findSpectrumPeaks(
   const threshold = maxMag * 0.02;
   const candidates: SpectrumPeak[] = [];
   const df = sampleRate / fftSize;
+  const nyquist = bins - 1;
+  const nyquistIsPeak =
+    magLinear[nyquist] >= threshold && magLinear[nyquist] > magLinear[nyquist - 1] / 2;
+  if (nyquistIsPeak) {
+    candidates.push({
+      bin: nyquist,
+      freqHz: freqs[nyquist],
+      magDb: magDb[nyquist],
+      magLinear: magLinear[nyquist],
+    });
+  }
 
   for (let k = 1; k < bins - 1; k++) {
+    if (k === nyquist - 1 && nyquistIsPeak) break;
     const y0 = magLinear[k - 1];
     const y1 = magLinear[k];
-    const y2 = magLinear[k + 1];
+    const y2 = k === nyquist - 1 ? 2 * magLinear[k + 1] : magLinear[k + 1];
     if (y1 >= y0 && y1 > y2 && y1 >= threshold) {
       const db0 = magDb[k - 1];
       const db1 = magDb[k];
-      const db2 = magDb[k + 1];
+      const db2 = Math.max(DB_FLOOR, 20 * Math.log10(Math.max(y2, 1e-12)));
       const useLogInterp = db1 - Math.min(db0, db2) < 35;
 
       let delta = 0;
@@ -151,22 +163,6 @@ export function findSpectrumPeaks(
     }
   }
 
-  // Fallback if spectrum peak sits at DC or Nyquist only
-  if (selected.length === 0 && bins > 1) {
-    let bestBin = 1;
-    for (let k = 2; k < bins; k++) {
-      if (magLinear[k] > magLinear[bestBin]) bestBin = k;
-    }
-    if (magLinear[bestBin] > 1e-10) {
-      selected.push({
-        bin: bestBin,
-        freqHz: freqs[bestBin],
-        magDb: magDb[bestBin],
-        magLinear: magLinear[bestBin],
-      });
-    }
-  }
-
   return selected;
 }
 
@@ -181,10 +177,17 @@ export function computeSpectrum(
 
   const activeLen = Math.min(samples.length, fftSize);
   const startOffset = samples.length > fftSize ? samples.length - fftSize : 0;
-  const { weights, coherentGain } = generateWindow(options.window, activeLen);
+  const window = activeLen <= 2 ? 'rectangular' : options.window;
+  const { weights, coherentGain } = generateWindow(window, activeLen);
+  // Remove the mean before windowing so DC does not leak into the AC peak search.
+  let sum = 0;
+  for (let i = 0; i < activeLen; i++) {
+    sum += samples[startOffset + i];
+  }
+  const mean = activeLen > 0 ? sum / activeLen : 0;
 
   for (let i = 0; i < activeLen; i++) {
-    re[i] = samples[startOffset + i] * weights[i];
+    re[i] = (samples[startOffset + i] - mean) * weights[i];
   }
 
   fftInPlace(re, im);
@@ -214,6 +217,8 @@ export function computeSpectrum(
     fftSize,
     options.maxPeaks ?? 3,
   );
+  magLinear[0] = Math.abs(mean);
+  magDb[0] = Math.max(DB_FLOOR, 20 * Math.log10(Math.max(magLinear[0], 1e-12)));
 
   return {
     fftSize,

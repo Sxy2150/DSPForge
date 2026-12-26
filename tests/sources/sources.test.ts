@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RingBuffer } from '../../src/sources/ringBuffer';
 import { generateSignalFrame, GENERATOR_PRESETS } from '../../src/sources/generator';
 import { parseCsvText, parseWavBuffer } from '../../src/sources/fileParser';
-import { FireWaterDecoder, JustFloatDecoder } from '../../src/sources/serial';
+import { FireWaterDecoder, JustFloatDecoder, WebSerialSession } from '../../src/sources/serial';
 
 function buildSyntheticWav16(samples: number[], sampleRate: number): ArrayBuffer {
   const numChannels = 1;
@@ -76,6 +76,28 @@ describe('Generator source', () => {
 });
 
 describe('CSV and WAV file parsers', () => {
+  it.each(['CH1,CH2\n', ''])('keeps a ramp channel with header %j', (header) => {
+    const parsed = parseCsvText(header + '0,3\n1,2\n2,4');
+    expect(parsed.channelNames).toEqual(['CH1', 'CH2']);
+    expect(Array.from(parsed.channels[0])).toEqual([0, 1, 2]);
+    expect(parsed.inferredSampleRate).toBeNull();
+  });
+
+  it.each([
+    ['time_ms', 0.1, 10_000],
+    ['time [µs]', 0.1, 10_000_000],
+    ['time', 0.2, 5],
+  ])('uses the timestamp unit and preserves the inferred rate for %s', (header, step, rate) => {
+    const parsed = parseCsvText(`${header},CH1\n0,1\n${step},2\n${2 * step},3`);
+    expect(parsed.sampleRate).toBeCloseTo(rate);
+    expect(parsed.channelNames).toEqual(['CH1']);
+  });
+
+  it('keeps missing fields from shifting a sample to a different CSV column', () => {
+    const parsed = parseCsvText('a,b,c\n1,,30\n2,20,40\n3,21,50');
+    expect(parsed.channels.map((ch) => Array.from(ch))).toEqual([[2, 3], [20, 21], [40, 50]]);
+  });
+
   it('parses CSV with header and monotonic time column, inferring sample rate', () => {
     const csv = [
       'time_s,ch1,ch2',
@@ -110,6 +132,50 @@ describe('CSV and WAV file parsers', () => {
 });
 
 describe('WebSerial protocol decoders', () => {
+  it('ignores JustFloat delimiters that straddle two valid payload values', () => {
+    const packet = Uint8Array.of(0, 0, 0, 0x80, 0x7f, 0, 0x80, 0x3f, 0, 0, 0x80, 0x7f);
+    const view = new DataView(packet.buffer);
+    const decoder = new JustFloatDecoder();
+    expect(decoder.feed(packet.subarray(0, 9))).toEqual([]);
+    expect(decoder.feed(packet.subarray(9))).toEqual([[view.getFloat32(0, true), view.getFloat32(4, true)]]);
+    expect(decoder.droppedFrames).toBe(0);
+  });
+
+  it('releases and closes the port once after a read error so it can reopen', async () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    let opened = false;
+    const close = vi.fn(async () => {
+      expect(port.readable.locked).toBe(false);
+      opened = false;
+    });
+    const port = {
+      readable: new ReadableStream<Uint8Array>(),
+      async open() {
+        if (opened) throw new Error('Port already open');
+        opened = true;
+        this.readable = new ReadableStream({ start(value) { controller = value; } });
+      },
+      close,
+    };
+    const onDisconnect = vi.fn();
+    const callbacks = { onSamples: vi.fn(), onDisconnect };
+    const session = new WebSerialSession();
+    vi.stubGlobal('navigator', { serial: { requestPort: async () => port } });
+    try {
+      await session.connect(115200, 'firewater', callbacks);
+      controller.error(new Error('Read failed'));
+      await vi.waitFor(() => expect(onDisconnect).toHaveBeenCalledExactlyOnceWith('Read failed'));
+      expect(close).toHaveBeenCalledTimes(1);
+      await session.connect(115200, 'firewater', callbacks);
+      await session.disconnect();
+      expect(close).toHaveBeenCalledTimes(2);
+      expect(onDisconnect).toHaveBeenCalledTimes(1);
+    } finally {
+      await session.disconnect();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('decodes FireWater CSV lines and counts malformed lines without throwing', () => {
     const dec = new FireWaterDecoder();
     const frames = dec.feed('ch0: 1.25, 2.50\nnot_a_number\n3.75, 4.00\n5.0');

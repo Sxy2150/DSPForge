@@ -9,6 +9,7 @@ import type {
   FilterConfig,
   FilterFamily,
   FilterMode,
+  SpiceDesignResult,
   WindowType,
 } from '../types/signal';
 import { formatFreq } from '../utils/format';
@@ -18,6 +19,7 @@ import { NumericInput } from './NumericInput';
 interface FilterPanelProps {
   config: FilterConfig;
   sampleRate: number;
+  spiceFailure: SpiceDesignResult | null;
   onChange: (cfg: FilterConfig) => void;
   onOpenExport: () => void;
 }
@@ -112,15 +114,16 @@ const ComponentInput: React.FC<{
 export const FilterPanel: React.FC<FilterPanelProps> = ({
   config,
   sampleRate,
+  spiceFailure,
   onChange,
   onOpenExport,
 }) => {
   const { locale, t } = useI18n();
   const spiceFileRef = useRef<HTMLInputElement>(null);
 
-  const minHz = Math.max(1, Math.round(sampleRate * 0.002));
-  const maxHz = Math.max(minHz + 10, Math.floor(sampleRate * 0.49));
-  const stepHz = Math.max(1, Math.round((maxHz - minHz) / 400));
+  const minHz = sampleRate < 1000 ? sampleRate * 0.002 : Math.round(sampleRate * 0.002);
+  const maxHz = sampleRate < 1000 ? sampleRate * 0.49 : Math.floor(sampleRate * 0.49);
+  const stepHz = sampleRate < 1000 ? sampleRate * 0.001 : Math.max(1, Math.round((maxHz - minHz) / 400));
   const isBand = config.mode === 'bandpass' || config.mode === 'bandstop';
 
   const analogSummary = useMemo(
@@ -139,13 +142,18 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
       };
     }
   }, [config.spice.netlist]);
+  const spiceError = spiceFailure &&
+    spiceFailure.netlist === config.spice.netlist &&
+    spiceFailure.inputNode === config.spice.inputNode &&
+    spiceFailure.outputNode === config.spice.outputNode &&
+    spiceFailure.sampleRate === sampleRate ? spiceFailure.error : null;
 
   const update = (patch: Partial<FilterConfig>) => {
     const next = { ...config, ...patch };
     next.cutoffLowHz = Math.max(minHz, Math.min(maxHz, next.cutoffLowHz));
     next.cutoffHighHz = Math.max(minHz, Math.min(maxHz, next.cutoffHighHz));
     if (next.mode === 'bandpass' || next.mode === 'bandstop') {
-      const gap = Math.max(5, Math.round(sampleRate * 0.01));
+      const gap = sampleRate < 1000 ? sampleRate * 0.01 : Math.round(sampleRate * 0.01);
       if (next.cutoffHighHz < next.cutoffLowHz + gap) {
         if (patch.cutoffLowHz !== undefined) {
           next.cutoffHighHz = Math.min(maxHz, next.cutoffLowHz + gap);
@@ -229,8 +237,8 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
     { id: 'sallen-key-lp', label: t('topoSallenKey') },
   ];
 
-  const clampedLow = Math.min(maxHz, Math.max(minHz, Math.round(config.cutoffLowHz)));
-  const clampedHigh = Math.min(maxHz, Math.max(minHz, Math.round(config.cutoffHighHz)));
+  const clampedLow = Math.min(maxHz, Math.max(minHz, config.cutoffLowHz));
+  const clampedHigh = Math.min(maxHz, Math.max(minHz, config.cutoffHighHz));
 
   const qVal = analogSummary.qFactor;
   const dampingLabel =
@@ -352,6 +360,9 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
             />
           </div>
 
+          {spiceError && !spiceParse.error && (
+            <p role="alert" className="text-[11px] text-rose-300">{spiceError}</p>
+          )}
           {spiceParse.error ? (
             <div className="p-2 rounded bg-rose-500/10 border border-rose-500/30 text-[11px] font-mono text-rose-300">
               {spiceParse.error}

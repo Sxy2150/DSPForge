@@ -80,7 +80,7 @@ export class JustFloatDecoder {
 
     while (this.buffer.length >= 8) {
       let tailPos = -1;
-      for (let i = 0; i <= this.buffer.length - 4; i++) {
+      for (let i = 0; i <= this.buffer.length - 4; i += 4) {
         if (
           this.buffer[i] === 0x00 &&
           this.buffer[i + 1] === 0x00 &&
@@ -94,7 +94,17 @@ export class JustFloatDecoder {
 
       if (tailPos < 0) {
         if (this.buffer.length > this.maxBufferBytes) {
-          this.buffer.splice(0, this.buffer.length - 4);
+          // Recover from a framing slip by finding a delimiter at any byte offset
+          // only after the aligned search has failed and the buffer limit is reached.
+          let discard = this.buffer.length - 3;
+          for (let i = this.buffer.length - 4; i >= 0; i--) {
+            if (this.buffer[i] === 0 && this.buffer[i + 1] === 0 &&
+                this.buffer[i + 2] === 0x80 && this.buffer[i + 3] === 0x7f) {
+              discard = i + 4;
+              break;
+            }
+          }
+          this.buffer.splice(0, discard);
           this.droppedFrames++;
         }
         break;
@@ -103,7 +113,7 @@ export class JustFloatDecoder {
       const payloadBytes = this.buffer.slice(0, tailPos);
       this.buffer.splice(0, tailPos + 4);
 
-      if (payloadBytes.length === 0 || payloadBytes.length % 4 !== 0) {
+      if (payloadBytes.length === 0) {
         this.droppedFrames++;
         continue;
       }
@@ -155,51 +165,55 @@ export interface SerialConnectionCallbacks {
 }
 
 export class WebSerialSession {
-  private port: WebSerialPortLike | null = null;
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private running = false;
+  private cancelled = false;
   private readonly fireWater = new FireWaterDecoder();
   private readonly justFloat = new JustFloatDecoder();
-  private readonly textDecoder = new TextDecoder();
+  private readTask: Promise<void> | null = null;
 
   async connect(
     baudRate: number,
     protocol: SerialProtocol,
     callbacks: SerialConnectionCallbacks,
   ): Promise<void> {
+    this.cancelled = false;
     const nav = navigator as NavigatorWithSerial;
     if (!nav.serial) {
       throw new Error('WebSerial API is only supported in Chromium-based browsers (Chrome, Edge).');
     }
 
     const port = await nav.serial.requestPort();
+    if (this.cancelled) return;
     await port.open({ baudRate });
-    this.port = port;
+    if (this.cancelled) {
+      await port.close();
+      return;
+    }
     this.running = true;
     this.fireWater.reset();
     this.justFloat.reset();
 
-    void this.readLoop(protocol, callbacks);
+    this.readTask = this.readLoop(port, protocol, callbacks);
   }
 
   private async readLoop(
+    port: WebSerialPortLike,
     protocol: SerialProtocol,
     callbacks: SerialConnectionCallbacks,
   ): Promise<void> {
-    if (!this.port?.readable) {
-      callbacks.onDisconnect('Serial port has no readable stream.');
-      return;
-    }
-
-    this.reader = this.port.readable.getReader();
+    let reason: string | undefined;
+    const textDecoder = new TextDecoder();
     try {
+      if (!port.readable) throw new Error('Serial port has no readable stream.');
+      this.reader = port.readable.getReader();
       while (this.running) {
         const { value, done } = await this.reader.read();
-        if (done) break;
+        if (done || !this.running) break;
         if (!value || value.length === 0) continue;
 
         if (protocol === 'firewater') {
-          const text = this.textDecoder.decode(value, { stream: true });
+          const text = textDecoder.decode(value, { stream: true });
           const frames = this.fireWater.feed(text);
           if (frames.length > 0 || this.fireWater.droppedFrames > 0) {
             callbacks.onSamples(frames, this.fireWater.droppedFrames);
@@ -212,10 +226,7 @@ export class WebSerialSession {
         }
       }
     } catch (err) {
-      if (this.running) {
-        const msg = err instanceof Error ? err.message : 'Serial read error';
-        callbacks.onDisconnect(msg);
-      }
+      reason = err instanceof Error ? err.message : 'Serial read error';
     } finally {
       try {
         this.reader?.releaseLock();
@@ -223,14 +234,19 @@ export class WebSerialSession {
         // Ignore release errors during forced disconnect
       }
       this.reader = null;
-      if (this.running) {
-        this.running = false;
-        callbacks.onDisconnect();
+      const notify = this.running;
+      this.running = false;
+      try {
+        await port.close();
+      } catch (err) {
+        reason ??= err instanceof Error ? err.message : 'Serial close error';
       }
+      if (notify) callbacks.onDisconnect(reason);
     }
   }
 
   async disconnect(): Promise<void> {
+    this.cancelled = true;
     this.running = false;
     try {
       await this.reader?.cancel();
@@ -238,11 +254,9 @@ export class WebSerialSession {
       // Ignore cancel error
     }
     try {
-      await this.port?.close();
-    } catch {
-      // Ignore close error
+      await this.readTask;
+    } finally {
+      this.readTask = null;
     }
-    this.reader = null;
-    this.port = null;
   }
 }

@@ -27,6 +27,7 @@ import type {
   SerialProtocol,
   SignalMetrics,
   SignalSourceKind,
+  SpiceDesignResult,
   TriggerConfig,
   TriggerStatus,
 } from './types/signal';
@@ -96,6 +97,7 @@ const Workbench: React.FC = () => {
   const [rawMetrics, setRawMetrics] = useState<SignalMetrics | null>(null);
   const [filteredMetrics, setFilteredMetrics] = useState<SignalMetrics | null>(null);
   const [triggerStatus, setTriggerStatus] = useState<TriggerStatus | null>(null);
+  const [spiceFailure, setSpiceFailure] = useState<SpiceDesignResult | null>(null);
   const [computeMs, setComputeMs] = useState(0);
   const [timeCursor, setTimeCursor] = useState<CursorReadout | null>(null);
   const [freqCursor, setFreqCursor] = useState<CursorReadout | null>(null);
@@ -125,6 +127,12 @@ const Workbench: React.FC = () => {
   useEffect(() => {
     const client = new DspWorkerClient((res: DspResponse) => {
       viewportRef.current?.pushFrame(res, fftConfigRef.current);
+      const failure = res.design?.family === 'spice' && res.design.error ? res.design : null;
+      setSpiceFailure((previous) =>
+        previous?.error === failure?.error && previous?.netlist === failure?.netlist &&
+        previous?.inputNode === failure?.inputNode && previous?.outputNode === failure?.outputNode &&
+        previous?.sampleRate === failure?.sampleRate ? previous : failure,
+      );
 
       const now = performance.now();
       if (now - lastMetricsUpdateRef.current > 90) {
@@ -232,7 +240,9 @@ const Workbench: React.FC = () => {
   // Clean up serial port on unmount
   useEffect(() => {
     return () => {
-      void serialSessionRef.current?.disconnect();
+      const session = serialSessionRef.current;
+      serialSessionRef.current = null;
+      void session?.disconnect();
     };
   }, []);
 
@@ -303,9 +313,11 @@ const Workbench: React.FC = () => {
     setSerialError(null);
     if (serialConnected) {
       await serialSessionRef.current?.disconnect();
+      serialSessionRef.current = null;
       setSerialConnected(false);
       return;
     }
+    if (serialSessionRef.current) return;
 
     const session = new WebSerialSession();
     serialSessionRef.current = session;
@@ -332,12 +344,16 @@ const Workbench: React.FC = () => {
           }
         },
         onDisconnect: (reason) => {
+          if (serialSessionRef.current !== session) return;
+          serialSessionRef.current = null;
           setSerialConnected(false);
           if (reason) setSerialError(reason);
         },
       });
-      setSerialConnected(true);
+      if (serialSessionRef.current === session) setSerialConnected(true);
     } catch (err) {
+      if (serialSessionRef.current !== session) return;
+      serialSessionRef.current = null;
       setSerialConnected(false);
       if (err instanceof Error && !err.message.includes('No port selected')) {
         setSerialError(err.message);
@@ -400,6 +416,7 @@ const Workbench: React.FC = () => {
             <FilterPanel
               config={filterConfig}
               sampleRate={activeSampleRate}
+              spiceFailure={spiceFailure}
               onChange={setFilterConfig}
               onOpenExport={() => setExportOpen(true)}
             />

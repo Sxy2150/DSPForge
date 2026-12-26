@@ -18,6 +18,16 @@ function detectDelimiter(line: string): RegExp {
   return /\s+/;
 }
 
+function timeUnitSeconds(header: string): number | null {
+  const normalized = header.trim().replace(/^"|"$/g, '').toLowerCase();
+  const match = /^(?:time|timestamp|t)(?:[\s_-]*[([]?\s*(s|sec|seconds?|ms|us|µs|μs|ns)\s*[)\]]?)?$/.exec(normalized);
+  if (!match) return null;
+  if (match[1] === 'ms') return 1e-3;
+  if (['us', 'µs', 'μs'].includes(match[1])) return 1e-6;
+  if (match[1] === 'ns') return 1e-9;
+  return 1;
+}
+
 export function parseCsvText(text: string, fileName = 'data.csv'): ParsedFileSignal {
   const rawLines = text
     .split(/\r?\n/)
@@ -41,8 +51,7 @@ export function parseCsvText(text: string, fileName = 'data.csv'): ParsedFileSig
 
   const truncated = dataLines.length > MAX_SAMPLES;
   const rowCount = Math.min(dataLines.length, MAX_SAMPLES);
-  const firstDataTokens = dataLines[0].split(delimiter).map((s) => s.trim()).filter((s) => s !== '');
-  const colCount = firstDataTokens.length;
+  const colCount = hasHeader ? firstTokens.length : dataLines[0].split(delimiter).length;
   if (colCount === 0) {
     throw new Error('Could not detect numeric columns in CSV.');
   }
@@ -51,12 +60,12 @@ export function parseCsvText(text: string, fileName = 'data.csv'): ParsedFileSig
   let validRows = 0;
 
   for (let r = 0; r < rowCount; r++) {
-    const tokens = dataLines[r].split(delimiter).map((s) => s.trim()).filter((s) => s !== '');
-    if (tokens.length < colCount) continue;
+    const tokens = dataLines[r].split(delimiter).map((s) => s.trim());
+    if (tokens.length !== colCount) continue;
     let allFinite = true;
     for (let c = 0; c < colCount; c++) {
       const val = Number(tokens[c]);
-      if (!Number.isFinite(val)) {
+      if (tokens[c] === '' || !Number.isFinite(val)) {
         allFinite = false;
         break;
       }
@@ -74,37 +83,23 @@ export function parseCsvText(text: string, fileName = 'data.csv'): ParsedFileSig
     hasHeader && firstTokens[i] ? firstTokens[i] : `CH${i + 1}`,
   );
 
-  // Detect if column 0 is a monotonic time axis when >= 2 columns exist
   let inferredSampleRate: number | null = null;
   let dataStartCol = 0;
-
-  if (colCount >= 2) {
+  const secondsPerUnit = hasHeader ? timeUnitSeconds(colNames[0]) : null;
+  if (colCount >= 2 && secondsPerUnit !== null) {
     const tCol = trimmedCols[0];
-    const checkCount = Math.min(validRows - 1, 200);
-    let monotonic = true;
-    let dtSum = 0;
-    for (let i = 0; i < checkCount; i++) {
-      const dt = tCol[i + 1] - tCol[i];
-      if (dt <= 0) {
-        monotonic = false;
-        break;
-      }
-      dtSum += dt;
+    const meanDt = (tCol[validRows - 1] - tCol[0]) / (validRows - 1);
+    const rate = 1 / (meanDt * secondsPerUnit);
+    if (!Number.isFinite(rate) || rate <= 0) {
+      throw new Error('CSV timestamps must increase at a uniform interval.');
     }
-    const headerLooksTime = /time|sec|^t$|^t_/i.test(colNames[0]);
-    if (monotonic && dtSum > 0) {
-      const meanDt = dtSum / checkCount;
-      // Check uniformity of time step
-      let maxDev = 0;
-      for (let i = 0; i < checkCount; i++) {
-        const dt = tCol[i + 1] - tCol[i];
-        maxDev = Math.max(maxDev, Math.abs(dt - meanDt) / meanDt);
-      }
-      if (headerLooksTime || maxDev < 0.05) {
-        inferredSampleRate = Math.round(1 / meanDt);
-        dataStartCol = 1;
+    for (let i = 1; i < validRows; i++) {
+      if (Math.abs(tCol[i] - tCol[i - 1] - meanDt) > meanDt * 0.05) {
+        throw new Error('CSV timestamps must increase at a uniform interval.');
       }
     }
+    inferredSampleRate = rate;
+    dataStartCol = 1;
   }
 
   const channels = trimmedCols.slice(dataStartCol).map((c) => new Float64Array(c));
@@ -115,7 +110,7 @@ export function parseCsvText(text: string, fileName = 'data.csv'): ParsedFileSig
     format: 'csv',
     channels,
     channelNames,
-    sampleRate: inferredSampleRate && inferredSampleRate >= 10 ? inferredSampleRate : 10000,
+    sampleRate: inferredSampleRate ?? 10000,
     inferredSampleRate,
     truncated,
     totalSamples: validRows,

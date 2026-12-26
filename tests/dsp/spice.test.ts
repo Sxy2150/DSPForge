@@ -9,6 +9,25 @@ import {
 import { computeSpectrum } from '../../src/dsp/fft';
 
 describe('SPICE netlist parser and MNA linear circuit solver', () => {
+  it('stamps DC bias sources in transient analysis and shorts them in the transfer sweep', () => {
+    const circuit = parseSpiceNetlist(
+      'Vin in 0 AC 1\nVbias bias 0 DC 2\nR1 in out 1k\nR2 out bias 1k',
+    );
+    const samples = applySpiceCircuit(circuit, Float64Array.of(0, 1), 10_000);
+    expect(samples[0]).toBeCloseTo(1);
+    expect(samples[1]).toBeCloseTo(1.5);
+    expect(spiceFrequencyResponseDb(circuit, Float64Array.of(1000))[0]).toBeCloseTo(-6.02);
+  });
+
+  it('retains a narrow notch at a frequency on a dense FFT grid', () => {
+    const capacitance = 1 / ((2 * Math.PI * 55) ** 2 * 10);
+    const circuit = parseSpiceNetlist(
+      `Vin in 0 AC 1\nR1 in out 100\nL1 out x 10\nC1 x 0 ${capacitance}`,
+    );
+    const grid = Float64Array.from({ length: 1025 }, (_, i) => i * 5);
+    expect(spiceFrequencyResponseDb(circuit, grid)[11]).toBeLessThan(-100);
+  });
+
   it('parses SPICE engineering suffixes accurately', () => {
     expect(parseSpiceValue('10k')).toBeCloseTo(1e4, 6);
     expect(parseSpiceValue('4.7u')).toBeCloseTo(4.7e-6, 12);

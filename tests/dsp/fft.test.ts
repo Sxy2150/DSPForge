@@ -70,4 +70,27 @@ describe('Radix-2 FFT spectrum accuracy', () => {
       expect(Number.isFinite(spec.magDb[i])).toBe(true);
     }
   });
+
+  it('keeps a DC level without inventing an AC peak with a Hann window', () => {
+    const spec = computeSpectrum(new Float64Array(fftSize).fill(1), sampleRate, {
+      size: fftSize,
+      window: 'hann',
+    });
+    expect(spec.magLinear[0]).toBe(1);
+    expect(spec.peaks).toEqual([]);
+  });
+
+  it.each<WindowType>(['rectangular', 'hann'])('ranks Nyquist alongside other peaks (%s)', (window) => {
+    const samples = makeSine(1250, 0.1, sampleRate, fftSize);
+    for (let n = 0; n < samples.length; n++) samples[n] += n % 2 === 0 ? 1 : -1;
+    const { peaks } = computeSpectrum(samples, sampleRate, { size: fftSize, window });
+    expect(peaks[0].freqHz).toBe(sampleRate / 2);
+    expect(peaks[0].magLinear).toBeCloseTo(1);
+    expect(peaks[1].freqHz).toBeCloseTo(1250, 1);
+  });
+
+  it('preserves a two-sample input with the default Hann setting', () => {
+    const spec = computeSpectrum(Float64Array.of(1, -1), sampleRate, { size: fftSize, window: 'hann' });
+    expect(spec.magLinear.at(-1)).toBeCloseTo(1);
+  });
 });
